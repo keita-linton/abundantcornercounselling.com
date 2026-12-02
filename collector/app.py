@@ -13,6 +13,15 @@ Endpoints:
   GET  /live  dashboard feed: online now, recent events, aggregates, bots
   POST /log   server-log ingestion (AI crawlers etc.): {ua, path, ts, source}
   GET  /health
+  Live chat (visitor <-> Yeukai, polling, no WebSockets):
+    POST /chat/send      visitor message {key, visitor_id, text, name?, email?}
+    GET  /chat/status    is Yeukai online? {key}
+    GET  /chat/poll      visitor reads their thread {key, visitor_id, after}
+    GET  /chat/list      dashboard: conversations (device/master auth)
+    GET  /chat/thread    dashboard: one conversation (device/master auth)
+    POST /chat/reply     dashboard: reply {device_id, code, conversation_id, text}
+    POST /chat/read      dashboard: mark read {device_id, code, conversation_id}
+    POST /chat/presence  dashboard heartbeat: Yeukai is online {device_id, code}
 """
 import json
 import os
@@ -371,15 +380,15 @@ def _pretty_page(page: str) -> str:
     return "the " + s[:1].upper() + s[1:] + " page"
 
 
-def _send_push_to_all(ev: dict):
+def _send_push_to_all(ev: dict, title: str = "", body: str = ""):
     """Send one push to every stored subscription. Runs in a background
     thread so /hit stays fast. Dead endpoints (404/410) are removed."""
     subs = _read_subs()
     if not subs or not _WEBPUSH_OK or not VAPID_PRIVATE_KEY:
         return
     payload = json.dumps({
-        "title": "New visitor on your website",
-        "body": "Someone just opened " + _pretty_page(ev.get("page", "/")) + ".",
+        "title": title or "New visitor on your website",
+        "body": body or ("Someone just opened " + _pretty_page(ev.get("page", "/")) + "."),
     })
     dead = []
     for s in subs:
@@ -741,6 +750,214 @@ def live(req: Request):
         "bucket": "hour" if range_name == "24h" else "day",
         "retained_from": int(min((e.get("ts", now) for e in events), default=now)),
     }
+
+
+# --- Live chat (visitor <-> Yeukai) ---------------------------------------
+# Conversations live in /data/chats.json, keyed by a random visitor id the
+# site generates (localStorage) — no accounts, no IPs stored. Only the
+# message text, a timestamp, and (for away messages) the name/email the
+# visitor chose to leave are kept. Newest 100 conversations, 200 messages
+# each. Polling only — no WebSockets.
+CHATS = DATA / "chats.json"
+MAX_CONVERSATIONS = 100
+MAX_CHAT_MESSAGES = 200
+MAX_CHAT_TEXT = 1000
+_PRESENCE_TS = 0.0        # last dashboard heartbeat (Yeukai online)
+_PRESENCE_WINDOW = 120.0  # online if a heartbeat arrived in the last 2 min
+_LAST_CHAT_PUSH_TS = 0.0
+_CHAT_SEND_TS: dict = {}  # visitor_id -> last send ts (2s rate limit)
+
+
+def _read_chats():
+    if not CHATS.exists():
+        return {"conversations": {}}
+    try:
+        data = json.loads(CHATS.read_text())
+        if isinstance(data, dict) and isinstance(data.get("conversations"), dict):
+            return data
+        return {"conversations": {}}
+    except Exception:
+        return {"conversations": {}}
+
+
+def _write_chats(store: dict):
+    CHATS.write_text(json.dumps(store))
+
+
+def _chat_auth_ok(req: Request, body: dict | None = None) -> bool:
+    """Dashboard auth for chat endpoints: master key, approved device pair
+    (query/header or JSON body), in that order."""
+    if _master_ok(req):
+        return True
+    if _device_authorized(req):
+        return True
+    if body and _body_device_authorized(body):
+        return True
+    return False
+
+
+def _chat_push(text: str):
+    """Push 'new chat message' to Yeukai's devices, at most once a minute."""
+    global _LAST_CHAT_PUSH_TS
+    now = time.time()
+    if now - _LAST_CHAT_PUSH_TS < _PUSH_MIN_INTERVAL:
+        return
+    _LAST_CHAT_PUSH_TS = now
+    preview = text if len(text) <= 100 else text[:100] + "…"
+    threading.Thread(
+        target=_send_push_to_all,
+        args=({"page": "/"},),
+        kwargs={"title": "New chat message on your website", "body": preview},
+        daemon=True,
+    ).start()
+
+
+@app.post("/chat/send")
+async def chat_send(req: Request):
+    """Visitor sends a message (live chat or away message). Body:
+    {key, visitor_id, text, name?, email?}. Name/email only come from the
+    away form, so Yeukai can reply by email later."""
+    body = await req.json()
+    if SITE_KEY and body.get("key") != SITE_KEY:
+        return {"ok": False, "error": "bad key"}
+    visitor_id = str(body.get("visitor_id") or "")[:100]
+    text = str(body.get("text") or "").strip()[:MAX_CHAT_TEXT]
+    if not visitor_id or not text:
+        return {"ok": False, "error": "visitor_id and text required"}
+    now = time.time()
+    if now - _CHAT_SEND_TS.get(visitor_id, 0) < 2:
+        return {"ok": False, "error": "slow down"}
+    _CHAT_SEND_TS[visitor_id] = now
+    store = _read_chats()
+    convs = store["conversations"]
+    conv = convs.get(visitor_id)
+    if not conv:
+        conv = {"id": visitor_id, "created": now, "last_ts": now,
+                "name": "", "email": "", "messages": [], "unread": 0}
+        convs[visitor_id] = conv
+    if body.get("name"):
+        conv["name"] = str(body.get("name"))[:100]
+    if body.get("email"):
+        conv["email"] = str(body.get("email"))[:200]
+    conv["messages"].append({"ts": now, "from": "visitor", "text": text})
+    conv["messages"] = conv["messages"][-MAX_CHAT_MESSAGES:]
+    conv["last_ts"] = now
+    conv["unread"] = conv.get("unread", 0) + 1
+    if len(convs) > MAX_CONVERSATIONS:
+        for cid in sorted(convs, key=lambda c: convs[c].get("last_ts", 0))[:len(convs) - MAX_CONVERSATIONS]:
+            convs.pop(cid, None)
+    _write_chats(store)
+    _chat_push(text)
+    return {"ok": True, "conversation_id": visitor_id}
+
+
+@app.get("/chat/status")
+async def chat_status(req: Request):
+    """Is Yeukai online right now? Public; same site key as the beacon."""
+    if SITE_KEY and (req.query_params.get("key") or "") != SITE_KEY:
+        return {"ok": False, "error": "bad key"}
+    return {"ok": True, "online": time.time() - _PRESENCE_TS < _PRESENCE_WINDOW}
+
+
+@app.get("/chat/poll")
+async def chat_poll(req: Request):
+    """Visitor reads their own thread: messages after `after` (unix ts)."""
+    if SITE_KEY and (req.query_params.get("key") or "") != SITE_KEY:
+        return {"ok": False, "error": "bad key"}
+    visitor_id = (req.query_params.get("visitor_id") or "")[:100]
+    try:
+        after = float(req.query_params.get("after") or 0)
+    except ValueError:
+        after = 0
+    conv = _read_chats()["conversations"].get(visitor_id)
+    msgs = [m for m in (conv or {}).get("messages", []) if m.get("ts", 0) > after]
+    return {"ok": True,
+            "online": time.time() - _PRESENCE_TS < _PRESENCE_WINDOW,
+            "messages": msgs[-100:],
+            "name": (conv or {}).get("name", ""),
+            "email": (conv or {}).get("email", "")}
+
+
+@app.get("/chat/list")
+async def chat_list(req: Request):
+    """Dashboard: conversations, newest first, with unread counts."""
+    if not _chat_auth_ok(req):
+        return {"ok": False, "error": "unauthorized"}
+    convs = _read_chats()["conversations"]
+    out = []
+    for c in sorted(convs.values(), key=lambda c: c.get("last_ts", 0), reverse=True):
+        msgs = c.get("messages", [])
+        out.append({"id": c["id"], "name": c.get("name", ""), "email": c.get("email", ""),
+                    "last_text": msgs[-1]["text"] if msgs else "",
+                    "last_from": msgs[-1]["from"] if msgs else "",
+                    "last_ts": c.get("last_ts", 0),
+                    "unread": c.get("unread", 0), "count": len(msgs)})
+    return {"ok": True, "conversations": out,
+            "online": time.time() - _PRESENCE_TS < _PRESENCE_WINDOW}
+
+
+@app.get("/chat/thread")
+async def chat_thread(req: Request):
+    """Dashboard: one full conversation."""
+    if not _chat_auth_ok(req):
+        return {"ok": False, "error": "unauthorized"}
+    cid = (req.query_params.get("conversation_id") or "")[:100]
+    conv = _read_chats()["conversations"].get(cid)
+    if not conv:
+        return {"ok": False, "error": "not found"}
+    return {"ok": True, "conversation": {
+        "id": conv["id"], "name": conv.get("name", ""), "email": conv.get("email", ""),
+        "created": conv.get("created", 0), "messages": conv.get("messages", [])[-MAX_CHAT_MESSAGES:]}}
+
+
+@app.post("/chat/reply")
+async def chat_reply(req: Request):
+    """Dashboard: Yeukai replies in a conversation."""
+    body = await req.json()
+    if not _chat_auth_ok(req, body):
+        return {"ok": False, "error": "unauthorized"}
+    cid = str(body.get("conversation_id") or "")[:100]
+    text = str(body.get("text") or "").strip()[:MAX_CHAT_TEXT]
+    if not cid or not text:
+        return {"ok": False, "error": "conversation_id and text required"}
+    store = _read_chats()
+    conv = store["conversations"].get(cid)
+    if not conv:
+        return {"ok": False, "error": "not found"}
+    conv["messages"].append({"ts": time.time(), "from": "yeukai", "text": text})
+    conv["messages"] = conv["messages"][-MAX_CHAT_MESSAGES:]
+    conv["last_ts"] = time.time()
+    conv["unread"] = 0
+    _write_chats(store)
+    return {"ok": True}
+
+
+@app.post("/chat/read")
+async def chat_read(req: Request):
+    """Dashboard: mark a conversation read (clears its unread badge)."""
+    body = await req.json()
+    if not _chat_auth_ok(req, body):
+        return {"ok": False, "error": "unauthorized"}
+    cid = str(body.get("conversation_id") or "")[:100]
+    store = _read_chats()
+    conv = store["conversations"].get(cid)
+    if conv:
+        conv["unread"] = 0
+        _write_chats(store)
+    return {"ok": True}
+
+
+@app.post("/chat/presence")
+async def chat_presence(req: Request):
+    """Dashboard heartbeat: called while the dashboard is open, so the
+    site knows Yeukai is online for live chat. Expires after 2 minutes
+    without a heartbeat (tab closed)."""
+    global _PRESENCE_TS
+    body = await req.json()
+    if not _chat_auth_ok(req, body):
+        return {"ok": False, "error": "unauthorized"}
+    _PRESENCE_TS = time.time()
+    return {"ok": True, "online": True}
 
 
 @app.get("/health")
