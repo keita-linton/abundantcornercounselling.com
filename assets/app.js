@@ -372,3 +372,92 @@
     if (href.indexOf("/book") !== -1 || href.indexOf("janeapp") !== -1) send("book");
   });
 })();
+
+/* --- Message Yeukai widget (Dec 2, 2026) ---
+   A chat-style panel that sends the visitor's message to Yeukai by email
+   (FormSubmit AJAX, same inbox as the booking form). It is NOT live chat:
+   the panel says plainly that Yeukai replies within one business day.
+   It asks only for name, email and a message — no health details.
+   Injected here so it appears on every page, since every page loads
+   this file. */
+(function(){
+  if (document.getElementById("acChatBtn")) return;
+  var CSS = "#acChatBtn{position:fixed;right:18px;bottom:18px;z-index:60;background:var(--honey-deep,#a96a0b);color:#fff;border:none;border-radius:999px;padding:12px 20px;font:800 1rem 'Nunito Sans',system-ui,sans-serif;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,.25)}"
+    + "#acChatPanel{position:fixed;right:18px;bottom:76px;z-index:60;width:340px;max-width:calc(100vw - 36px);background:var(--surface,#fffdf7);color:var(--ink,#2e2115);border:1px solid var(--line,#e3d9c6);border-radius:16px;box-shadow:0 8px 32px rgba(0,0,0,.25);display:none;overflow:hidden;font-family:'Nunito Sans',system-ui,sans-serif}"
+    + "#acChatPanel.open{display:block}"
+    + ".acChatHead{display:flex;justify-content:space-between;align-items:center;background:var(--honey-deep,#a96a0b);color:#fff;padding:12px 14px;font-weight:800}"
+    + ".acChatHead button{background:none;border:none;color:#fff;font-size:1.2rem;cursor:pointer;line-height:1;padding:2px 6px}"
+    + ".acChatBody{padding:14px}"
+    + ".acChatBody p{margin:0 0 10px;font-size:.92rem;line-height:1.5}"
+    + ".acChatBody label{display:block;font-size:.85rem;font-weight:700;margin:8px 0 3px}"
+    + ".acChatBody input,.acChatBody textarea{width:100%;box-sizing:border-box;padding:9px 10px;border:1px solid var(--line,#e3d9c6);border-radius:8px;font:inherit;font-size:.95rem;background:var(--bg,#faf3e3);color:var(--ink,#2e2115)}"
+    + ".acChatBody textarea{min-height:84px;resize:vertical}"
+    + ".acChatSend{width:100%;margin-top:12px;background:var(--honey-deep,#a96a0b);color:#fff;border:none;border-radius:999px;padding:11px;font:800 1rem inherit;cursor:pointer}"
+    + ".acChatSend:disabled{opacity:.6;cursor:default}"
+    + ".acChatNote{font-size:.8rem;color:var(--muted,#7a6750)}"
+    + ".acChatStatus{margin-top:10px;font-size:.92rem;font-weight:700}";
+  var st = document.createElement("style");
+  st.textContent = CSS;
+  document.head.appendChild(st);
+
+  var btn = document.createElement("button");
+  btn.id = "acChatBtn";
+  btn.type = "button";
+  btn.setAttribute("aria-expanded", "false");
+  btn.setAttribute("aria-controls", "acChatPanel");
+  btn.textContent = "Message Yeukai";
+  document.body.appendChild(btn);
+
+  var panel = document.createElement("div");
+  panel.id = "acChatPanel";
+  panel.setAttribute("role", "dialog");
+  panel.setAttribute("aria-label", "Message Yeukai");
+  panel.innerHTML = '<div class="acChatHead"><span>Message Yeukai</span><button type="button" id="acChatClose" aria-label="Close">\u00d7</button></div>'
+    + '<div class="acChatBody">'
+    + '<p>This is not live chat. Send a message and Yeukai will reply by email within one business day. For a booking, use the free consultation instead.</p>'
+    + '<form id="acChatForm" novalidate>'
+    + '<label for="acChatName">Your name</label><input id="acChatName" name="name" type="text" autocomplete="name" required />'
+    + '<label for="acChatEmail">Your email</label><input id="acChatEmail" name="email" type="email" autocomplete="email" required />'
+    + '<label for="acChatMsg">Your message</label><textarea id="acChatMsg" name="message" required></textarea>'
+    + '<p class="acChatNote">Please don\u2019t share sensitive health details here \u2014 save those for your consultation.</p>'
+    + '<button class="acChatSend" type="submit">Send message</button>'
+    + '<p class="acChatStatus" id="acChatStatus" role="status"></p>'
+    + '</form></div>';
+  document.body.appendChild(panel);
+
+  function setOpen(open){
+    panel.classList.toggle("open", open);
+    btn.setAttribute("aria-expanded", open ? "true" : "false");
+    if (open) { var n = document.getElementById("acChatName"); if (n) n.focus(); }
+  }
+  btn.addEventListener("click", function(){ setOpen(!panel.classList.contains("open")); });
+  document.getElementById("acChatClose").addEventListener("click", function(){ setOpen(false); });
+  document.addEventListener("keydown", function(e){ if (e.key === "Escape") setOpen(false); });
+
+  document.getElementById("acChatForm").addEventListener("submit", function(e){
+    e.preventDefault();
+    var status = document.getElementById("acChatStatus");
+    var name = document.getElementById("acChatName").value.trim();
+    var email = document.getElementById("acChatEmail").value.trim();
+    var msg = document.getElementById("acChatMsg").value.trim();
+    if (!name || !email || !msg || email.indexOf("@") === -1) {
+      status.textContent = "Please fill in your name, a valid email, and a message.";
+      return;
+    }
+    var sendBtn = panel.querySelector(".acChatSend");
+    sendBtn.disabled = true;
+    status.textContent = "Sending\u2026";
+    fetch("https://formsubmit.co/ajax/info@abundantcornercounselling.com", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Accept": "application/json" },
+      body: JSON.stringify({ name: name, email: email, message: msg, _subject: "Website chat message from abundantcornercounselling.com", _honey: "" })
+    }).then(function(r){ return r.json(); }).then(function(){
+      status.textContent = "Thanks \u2014 your message is on its way. Yeukai replies by email within one business day.";
+      document.getElementById("acChatForm").reset();
+      sendBtn.disabled = false;
+    }).catch(function(){
+      status.textContent = "That didn\u2019t send. Please email info@abundantcornercounselling.com instead.";
+      sendBtn.disabled = false;
+    });
+  });
+})();
