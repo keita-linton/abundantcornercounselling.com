@@ -19,6 +19,7 @@ import os
 import re
 import secrets
 import string
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -26,6 +27,14 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+
+try:
+    from pywebpush import webpush, WebPushException
+    _WEBPUSH_OK = True
+except Exception:
+    webpush = None
+    WebPushException = Exception
+    _WEBPUSH_OK = False
 
 DATA = Path(os.environ.get("AC_DATA", "/data"))
 DATA.mkdir(parents=True, exist_ok=True)
@@ -40,6 +49,15 @@ ONLINE_WINDOW = 75          # seconds since last heartbeat to count as "on the s
 MAX_EVENTS = 20000          # keep the newest N events in the file (~months at ~100 visits/day)
 
 RANGES = {"24h": 24 * 3600, "7d": 7 * 24 * 3600, "30d": 30 * 24 * 3600, "all": None}
+
+# --- Web Push (Yeukai's dashboard notifications) ---------------------------
+SUBS = DATA / "subscriptions.json"  # stored push subscriptions (endpoint + keys)
+VAPID_PRIVATE_KEY = os.environ.get("AC_VAPID_PRIVATE_KEY", "")  # Fly secret, never in git
+VAPID_SUBJECT = "mailto:info@knorthtechnologies.ca"
+_PUSH_SEEN: dict = {}       # visitor key -> last-seen ts (new-visitor detection)
+_LAST_PUSH_TS = 0.0
+_PUSH_MIN_INTERVAL = 60.0   # at most one push a minute, however many arrive
+_PUSH_SEEN_WINDOW = 300.0   # a visitor unseen for 5 minutes counts as new again
 
 AI_PATTERNS = [
     ("GPTBot", "OpenAI"), ("ChatGPT-User", "OpenAI"), ("OAI-SearchBot", "OpenAI"),
@@ -321,6 +339,132 @@ def _site(body: dict) -> str:
     return s if s in ("abundant", "knorth") else "abundant"
 
 
+# --- Web Push subscriptions + new-visitor alerts ---------------------------
+def _read_subs():
+    if not SUBS.exists():
+        return []
+    try:
+        data = json.loads(SUBS.read_text())
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def _write_subs(subs: list):
+    SUBS.write_text(json.dumps(subs, indent=2))
+
+
+def _body_device_authorized(body: dict) -> bool:
+    """True if the JSON body carries an approved (device_id, code) pair."""
+    device_id = str(body.get("device_id") or "")[:100]
+    code = str(body.get("code") or "")[:20]
+    if not device_id or not code:
+        return False
+    dev = _read_codes().get("devices", {}).get(device_id)
+    return bool(dev and dev.get("status") == "approved" and dev.get("code") == code)
+
+
+def _pretty_page(page: str) -> str:
+    if not page or page == "/":
+        return "your home page"
+    s = page.strip("/").replace("-", " ").replace("_", " ")
+    return "the " + s[:1].upper() + s[1:] + " page"
+
+
+def _send_push_to_all(ev: dict):
+    """Send one push to every stored subscription. Runs in a background
+    thread so /hit stays fast. Dead endpoints (404/410) are removed."""
+    subs = _read_subs()
+    if not subs or not _WEBPUSH_OK or not VAPID_PRIVATE_KEY:
+        return
+    payload = json.dumps({
+        "title": "New visitor on your website",
+        "body": "Someone just opened " + _pretty_page(ev.get("page", "/")) + ".",
+    })
+    dead = []
+    for s in subs:
+        try:
+            webpush(
+                subscription_info=s,
+                data=payload,
+                vapid_private_key=VAPID_PRIVATE_KEY,
+                vapid_claims={"sub": VAPID_SUBJECT},
+            )
+        except Exception as ex:
+            resp = getattr(ex, "response", None)
+            if resp is not None and getattr(resp, "status_code", None) in (404, 410):
+                dead.append(s.get("endpoint"))
+    if dead:
+        _write_subs([s for s in _read_subs() if s.get("endpoint") not in dead])
+
+
+def _visitor_key(ev: dict):
+    """Same identity the dashboard uses for 'online now': real coords
+    when known, else (page, device, timezone)."""
+    if isinstance(ev.get("lat"), (int, float)) and isinstance(ev.get("lon"), (int, float)):
+        return (round(ev["lat"], 1), round(ev["lon"], 1), ev.get("page"), ev.get("device"))
+    return (ev.get("page"), ev.get("device"), ev.get("where"))
+
+
+def _maybe_push(ev: dict):
+    """Fire a push when a genuinely NEW real visitor arrives: not seen
+    in the last 5 minutes, and at most one push a minute no matter how
+    many arrive at once. Bots and Book clicks never trigger it."""
+    global _LAST_PUSH_TS
+    if not _WEBPUSH_OK or not VAPID_PRIVATE_KEY:
+        return
+    now = time.time()
+    k = _visitor_key(ev)
+    last = _PUSH_SEEN.get(k, 0)
+    _PUSH_SEEN[k] = now
+    if len(_PUSH_SEEN) > 5000:  # keep the table bounded
+        oldest = sorted(_PUSH_SEEN.items(), key=lambda kv: kv[1])[:1000]
+        for key, _ in oldest:
+            _PUSH_SEEN.pop(key, None)
+    if now - last < _PUSH_SEEN_WINDOW:
+        return
+    if now - _LAST_PUSH_TS < _PUSH_MIN_INTERVAL:
+        return
+    _LAST_PUSH_TS = now
+    threading.Thread(target=_send_push_to_all, args=(ev,), daemon=True).start()
+
+
+@app.post("/subscribe")
+async def subscribe(req: Request):
+    """Store a dashboard push subscription. Body: {device_id, code,
+    subscription}. Auth: approved device pair (body) or master key."""
+    body = await req.json()
+    if not _body_device_authorized(body) and not _master_ok(req):
+        return {"ok": False, "error": "unauthorized"}
+    sub = body.get("subscription") or {}
+    if not isinstance(sub, dict) or not sub.get("endpoint"):
+        return {"ok": False, "error": "subscription required"}
+    subs = [s for s in _read_subs() if s.get("endpoint") != sub.get("endpoint")]
+    subs.append({
+        "endpoint": str(sub.get("endpoint"))[:500],
+        "keys": sub.get("keys", {}) if isinstance(sub.get("keys"), dict) else {},
+        "created_at": int(time.time()),
+    })
+    _write_subs(subs)
+    return {"ok": True, "subscriptions": len(subs)}
+
+
+@app.post("/unsubscribe")
+async def unsubscribe(req: Request):
+    """Remove a dashboard push subscription. Body: {device_id, code,
+    subscription} — endpoint identifies it."""
+    body = await req.json()
+    if not _body_device_authorized(body) and not _master_ok(req):
+        return {"ok": False, "error": "unauthorized"}
+    sub = body.get("subscription") or {}
+    endpoint = str(sub.get("endpoint") or "")[:500]
+    if not endpoint:
+        return {"ok": False, "error": "endpoint required"}
+    subs = [s for s in _read_subs() if s.get("endpoint") != endpoint]
+    _write_subs(subs)
+    return {"ok": True, "subscriptions": len(subs)}
+
+
 # --- Real visitor location (server-side IP geolocation) -------------------
 # The beacon sends only a timezone, which is far too coarse to place a dot
 # on a map (a whole province shares one timezone). So the collector looks
@@ -426,6 +570,10 @@ async def hit(req: Request):
     if geo:
         ev.update(geo)
     _append_event(ev)
+    # Push alert for a genuinely new real visitor (never bots, never
+    # Book clicks). Runs in a background thread; /hit stays fast.
+    if ev.get("kind") == "visit":
+        _maybe_push(ev)
     return {"ok": True}
 
 
@@ -570,4 +718,4 @@ def live(req: Request):
 
 @app.get("/health")
 def health():
-    return {"ok": True, "events": len(_read_events())}
+    return {"ok": True, "events": len(_read_events()), "subscriptions": len(_read_subs()), "push": bool(_WEBPUSH_OK and VAPID_PRIVATE_KEY)}
