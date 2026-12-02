@@ -406,6 +406,15 @@ def _visitor_key(ev: dict):
     return (ev.get("page"), ev.get("device"), ev.get("where"))
 
 
+def _visitor_id(ev: dict):
+    """One person, not one event: same as _visitor_key but WITHOUT the
+    page, so a visitor moving between pages counts once. The browser
+    string separates two people in the same city on the same device."""
+    if isinstance(ev.get("lat"), (int, float)) and isinstance(ev.get("lon"), (int, float)):
+        return (round(ev["lat"], 1), round(ev["lon"], 1), ev.get("device"), (ev.get("ua") or "")[:80])
+    return (ev.get("where"), ev.get("device"), (ev.get("ua") or "")[:80])
+
+
 def _maybe_push(ev: dict):
     """Fire a push when a genuinely NEW real visitor arrives: not seen
     in the last 5 minutes, and at most one push a minute no matter how
@@ -544,6 +553,11 @@ async def hit(req: Request):
     ua = str(body.get("ua") or "")[:300]
     page = str(body.get("page") or "/")[:200]
     ai = _ai_match(ua)
+    # Headless browsers (automation, scrapers) set navigator.webdriver.
+    # They run JS like a real visitor, so the UA list above misses them;
+    # the beacon reports the flag and they count as bots, not people.
+    if not ai and str(body.get("webdriver") or "") in ("1", "true"):
+        ai = {"bot": "Headless", "vendor": "Headless browser"}
     kind = str(body.get("kind") or "")[:20].lower()
     utm_source = str(body.get("utm_source") or "")[:80]
     utm_medium = str(body.get("utm_medium") or "")[:80]
@@ -669,6 +683,16 @@ def live(req: Request):
         elif e.get("where"):
             by_city[e["where"]] = by_city.get(e["where"], 0) + 1
     bots = [e for e in agg_events if e.get("kind") == "bot"]
+    # Unique people, not raw events: one tab left open heartbeats every
+    # 30 s, so the event count is not a visitor count. Bots excluded from
+    # the headline figure; the device split is per person, not per event.
+    real_visits = [e for e in agg_events if e.get("kind") != "bot"]
+    visitors = len({_visitor_id(e) for e in real_visits})
+    visitors_all = len({_visitor_id(e) for e in agg_events})
+    dev_sets = {}
+    for e in real_visits:
+        dev_sets.setdefault(e.get("device", "desktop"), set()).add(_visitor_id(e))
+    by_device_visitors = {d: len(s) for d, s in dev_sets.items()}
     # Booking funnel over the same window: Book-button clicks (kind=book)
     # plus views of the /book page itself.
     book_clicks = len(book_events)
@@ -700,6 +724,9 @@ def live(req: Request):
         "recent": list(reversed(recent))[:100],
         "total": len(agg_events),
         "total_24h": len(agg_events),
+        "visitors": visitors,
+        "visitors_all": visitors_all,
+        "by_device_visitors": by_device_visitors,
         "by_page": by_page,
         "by_source": by_source,
         "by_where": by_where,
