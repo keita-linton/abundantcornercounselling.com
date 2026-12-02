@@ -344,6 +344,7 @@
       ua: navigator.userAgent || "",
       screen: (screen.width || 0) + "x" + (screen.height || 0),
       tz: tz,
+      webdriver: (function(){ try { return navigator.webdriver ? "1" : ""; } catch(e){ return ""; } })(),
       utm_source: utm("utm_source"),
       utm_medium: utm("utm_medium"),
       utm_campaign: utm("utm_campaign")
