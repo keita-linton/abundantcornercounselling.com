@@ -327,27 +327,47 @@
 (function(){
   var EP = "https://abundant-traffic.fly.dev/hit";
   var KEY = "258kL7yo5KeaBz4N5RHLxwcxFvlaNCY3";
-  function payload(){
+  function utm(name){
+    try {
+      var m = new RegExp("[?&]" + name + "=([^&#]*)").exec(location.search);
+      return m ? decodeURIComponent(m[1].replace(/\+/g, " ")) : "";
+    } catch(e){ return ""; }
+  }
+  function payload(kind){
     var tz = "";
     try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch(e){}
     return JSON.stringify({
       key: KEY,
+      kind: kind || "visit",
       page: location.pathname,
       referrer: document.referrer || "",
       ua: navigator.userAgent || "",
       screen: (screen.width || 0) + "x" + (screen.height || 0),
-      tz: tz
+      tz: tz,
+      utm_source: utm("utm_source"),
+      utm_medium: utm("utm_medium"),
+      utm_campaign: utm("utm_campaign")
     });
   }
-  function send(){
+  function send(kind){
+    var body = payload(kind);
     try {
-      if (navigator.sendBeacon) { navigator.sendBeacon(EP, payload()); return; }
+      if (navigator.sendBeacon) { navigator.sendBeacon(EP, body); return; }
     } catch(e){}
     try {
-      fetch(EP, {method:"POST", headers:{"Content-Type":"application/json"}, body: payload(), keepalive:true}).catch(function(){});
+      fetch(EP, {method:"POST", headers:{"Content-Type":"application/json"}, body: body, keepalive:true}).catch(function(){});
     } catch(e){}
   }
   send();
   setInterval(function(){ if (!document.hidden) send(); }, 30000);
   document.addEventListener("visibilitychange", function(){ if (!document.hidden) send(); });
+  /* Book clicks: the booking itself happens in JaneApp (external), so the
+     closest the site can measure is the click that sends someone there.
+     Any link to /book or to JaneApp counts as one booking click. */
+  document.addEventListener("click", function(e){
+    var a = e.target && e.target.closest ? e.target.closest("a[href]") : null;
+    if (!a) return;
+    var href = (a.getAttribute("href") || "").toLowerCase();
+    if (href.indexOf("/book") !== -1 || href.indexOf("janeapp") !== -1) send("book");
+  });
 })();
