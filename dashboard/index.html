@@ -194,6 +194,9 @@
       <div class="sound-col">
         <button class="sound-btn" id="soundBtn" onclick="toggleSound()">Sound: Off &mdash; tap to enable</button>
         <span class="sound-note" id="soundNote">Browsers block sound until you tap the page once.</span>
+        <button class="sound-btn" id="notifBtn" onclick="togglePush()">Notifications: Off &mdash; tap to enable</button>
+        <span class="sound-note" id="notifNote">Get a notification even when this tab is closed.</span>
+        <span class="sound-note hidden" id="iosNote">On iPhone, push only works if you add this page to your Home Screen first: tap Share, then Add to Home Screen, open it from there, and then turn notifications on.</span>
       </div>
     </header>
 
@@ -386,6 +389,118 @@ function toggleSound() {
 }
 /* If sound was left on, a tap anywhere wakes the audio up again. */
 document.addEventListener("pointerdown", function () { if (soundEnabled) ensureAudio(); });
+
+/* ---------- Push notifications (new visitor, tab closed) ---------- */
+/* Web Push via a service worker: the collector sends a notification when
+   a genuinely new real visitor arrives, even when this tab is closed.
+   The VAPID public key is safe to publish; the private key lives only
+   as a server secret and is never in this file. iPhones only allow push
+   from a page added to the Home Screen (iOS 16.4+), so on iOS the button
+   explains that step instead of failing silently. */
+var VAPID_PUBLIC_KEY = "BJTihzRadQ1rBqTpH3oU99803DaobtVUTOPJw1MFY2X8r354uKOWCWS_s9zd694nkmC9WoQw3zSG8YG5R4iCR4M";
+var swReg = null;
+var pushSub = null;
+function isIOS() {
+  return /iPad|iPhone|iPod/.test(navigator.userAgent || "") || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+function isStandalone() {
+  return (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || navigator.standalone === true;
+}
+function urlB64ToUint8Array(b64) {
+  var padding = "=".repeat((4 - (b64.length % 4)) % 4);
+  var b = (b64 + padding).replace(/-/g, "+").replace(/_/g, "/");
+  var raw = window.atob(b);
+  var out = new Uint8Array(raw.length);
+  for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+function updateNotifBtn() {
+  var b = document.getElementById("notifBtn");
+  var n = document.getElementById("notifNote");
+  var ios = document.getElementById("iosNote");
+  if (!b) return;
+  if (ios) ios.classList.toggle("hidden", !isIOS());
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
+    b.textContent = "Notifications not supported in this browser";
+    b.disabled = true;
+    if (n) n.textContent = "Try Chrome, Edge, Firefox, or Safari on a newer device.";
+    return;
+  }
+  b.disabled = false;
+  if (typeof Notification !== "undefined" && Notification.permission === "denied") {
+    b.textContent = "Notifications blocked — allow them in browser settings";
+    b.disabled = true;
+    if (n) n.textContent = "You turned notifications off for this page. Allow them in your browser settings to turn them back on.";
+    return;
+  }
+  if (pushSub) {
+    b.textContent = "Notifications: On — tap to turn off";
+    b.classList.add("on");
+    if (n) n.textContent = "You will be notified even when this tab is closed.";
+  } else {
+    b.textContent = "Notifications: Off — tap to enable";
+    b.classList.remove("on");
+    if (n) n.textContent = "Get a notification even when this tab is closed.";
+  }
+}
+async function sendSubToServer(action, sub) {
+  try {
+    var r = await fetch(API + "/" + action, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ device_id: deviceId, code: code, subscription: sub })
+    });
+    var j = await r.json();
+    return !!j.ok;
+  } catch (e) {
+    return false;
+  }
+}
+async function togglePush() {
+  var n = document.getElementById("notifNote");
+  if (pushSub) {
+    try { await pushSub.unsubscribe(); } catch (e) {}
+    await sendSubToServer("unsubscribe", pushSub);
+    pushSub = null;
+    updateNotifBtn();
+    return;
+  }
+  if (isIOS() && !isStandalone()) {
+    if (n) n.textContent = "On iPhone, add this page to your Home Screen first (Share, then Add to Home Screen), open it from there, and then tap this button.";
+    return;
+  }
+  var perm = "default";
+  try { perm = await Notification.requestPermission(); } catch (e) {}
+  if (perm !== "granted") { updateNotifBtn(); return; }
+  try {
+    if (!swReg) swReg = await navigator.serviceWorker.register("sw.js");
+    pushSub = await swReg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlB64ToUint8Array(VAPID_PUBLIC_KEY)
+    });
+    var ok = await sendSubToServer("subscribe", pushSub);
+    if (!ok) {
+      try { await pushSub.unsubscribe(); } catch (e) {}
+      pushSub = null;
+      if (n) n.textContent = "Could not save the notification setting. Check your connection and try again.";
+    }
+  } catch (e) {
+    pushSub = null;
+    if (n) n.textContent = "Notifications could not be turned on in this browser. Try Chrome on Android or a computer.";
+  }
+  updateNotifBtn();
+}
+async function initPush() {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)) { updateNotifBtn(); return; }
+  try {
+    swReg = await navigator.serviceWorker.register("sw.js");
+    pushSub = await swReg.pushManager.getSubscription();
+  } catch (e) {
+    swReg = null;
+    pushSub = null;
+  }
+  updateNotifBtn();
+}
 
 /* ---------- Live visitor toast (the "ping") ---------- */
 var prevOnlineKeys = null;
@@ -866,6 +981,7 @@ async function loadLive() {
 
 /* On load: if this device already has a code, go straight to the dashboard. */
 updateSoundBtn();
+initPush();
 if (code) {
   show("lock", false);
   show("dash", true);
