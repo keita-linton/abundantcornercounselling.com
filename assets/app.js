@@ -5,7 +5,7 @@
     "path": "/",
     "title": "Online Therapy Canada | Abundant Corner Counselling",
     "canonical": "https://abundantcornercounselling.com/",
-    "desc": "Virtual therapy across Canada with Yeukai Tsikira, RP (Qualifying), CCC. Individual, teen 12+ & family therapy and EMDR. Free 15-min consultation."
+    "desc": "Online therapy across Canada for anxiety, depression, grief and trauma. EMDR and teen & family therapy. Free 15-min consultation."
   },
   "about": {
     "path": "/about",
@@ -17,7 +17,7 @@
     "path": "/individual-therapy",
     "title": "Online Individual Therapy Canada | Abundant Corner",
     "canonical": "https://abundantcornercounselling.com/individual-therapy",
-    "desc": "Virtual individual therapy across Canada for anxiety, depression, grief and trauma. $120/50 min. Free 15-min consultation. $50/session promo."
+    "desc": "Online individual therapy across Canada for anxiety, depression, grief and trauma. $120/50 min. Free 15-min consultation."
   },
   "teen-family": {
     "path": "/teen-and-family-therapy",
@@ -27,9 +27,9 @@
   },
   "emdr": {
     "path": "/emdr-therapy",
-    "title": "Online EMDR Therapy Canada | Abundant Corner",
+    "title": "EMDR Therapy in Canada | Trauma & PTSD | Abundant Corner",
     "canonical": "https://abundantcornercounselling.com/emdr-therapy",
-    "desc": "Virtual EMDR therapy across Canada for trauma, PTSD, anxiety and grief. 90-minute sessions, $260. Free 15-minute consultation."
+    "desc": "EMDR therapy online across Canada for trauma and PTSD. 90-minute sessions, $260. Free 15-minute consultation."
   },
   "fees": {
     "path": "/fees-and-faq",
@@ -53,31 +53,31 @@
     "path": "/book",
     "title": "Book a Free 15-Minute Consultation | Abundant Corner",
     "canonical": "https://abundantcornercounselling.com/book",
-    "desc": "Book a free 15-minute consultation with Yeukai Tsikira. Virtual therapy across Canada for adults, teens 12+ and families. Same-day bookings."
+    "desc": "Book a free 15-minute consultation for online therapy across Canada. Adults, teens 12+ and families. Same-day bookings."
   },
   "edmonton": {
     "path": "/edmonton-therapy",
-    "title": "Therapy in Edmonton | Virtual Counselling | Abundant Corner",
+    "title": "Therapy in Edmonton | Online Counselling | Abundant Corner",
     "canonical": "https://abundantcornercounselling.com/edmonton-therapy",
-    "desc": "Virtual therapy for Edmonton, Alberta — anxiety, trauma, grief and EMDR with Yeukai Tsikira, RP (Qualifying), CCC. Free 15-minute consultation."
+    "desc": "Online therapy for Edmonton, Alberta — anxiety, trauma, grief and EMDR with Yeukai Tsikira, RP (Qualifying), CCC. Free 15-minute consultation."
   },
   "saskatoon": {
     "path": "/saskatoon-therapy",
-    "title": "Therapy in Saskatoon | Virtual Counselling | Abundant Corner",
+    "title": "Therapy in Saskatoon | Online Counselling | Abundant Corner",
     "canonical": "https://abundantcornercounselling.com/saskatoon-therapy",
-    "desc": "Virtual therapy for Saskatoon, Saskatchewan — anxiety, trauma, grief and EMDR with Yeukai Tsikira, RP (Qualifying), CCC. Free 15-minute consultation."
+    "desc": "Online therapy for Saskatoon, Saskatchewan — anxiety, trauma, grief and EMDR with Yeukai Tsikira, RP (Qualifying), CCC. Free 15-minute consultation."
   },
   "prince-albert": {
     "path": "/prince-albert-therapy",
-    "title": "Therapy in Prince Albert | Virtual Counselling",
+    "title": "Online Therapy in Prince Albert | Abundant Corner",
     "canonical": "https://abundantcornercounselling.com/prince-albert-therapy",
-    "desc": "Virtual therapy for Prince Albert, Saskatchewan — anxiety, trauma, grief and EMDR with Yeukai Tsikira, RP (Qualifying), CCC. Free 15-minute consultation."
+    "desc": "Online therapy for Prince Albert, Saskatchewan — anxiety, trauma, grief and EMDR with Yeukai Tsikira, RP (Qualifying), CCC. Free 15-minute consultation."
   },
   "toronto": {
     "path": "/toronto-therapy",
-    "title": "Therapy in Toronto | Virtual Counselling | Abundant Corner",
+    "title": "Therapy in Toronto | Online Counselling | Abundant Corner",
     "canonical": "https://abundantcornercounselling.com/toronto-therapy",
-    "desc": "Virtual therapy for Toronto, Ontario — anxiety, trauma, grief and EMDR with Yeukai Tsikira, RP (Qualifying), CCC. Free 15-minute consultation."
+    "desc": "Online therapy for Toronto, Ontario — anxiety, trauma, grief and EMDR with Yeukai Tsikira, RP (Qualifying), CCC. Free 15-minute consultation."
   },
   "emdr-edmonton": {
     "path": "/emdr-edmonton",
