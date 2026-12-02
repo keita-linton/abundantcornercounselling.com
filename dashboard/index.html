@@ -90,6 +90,14 @@
   .bar-row.sage .fill { background: var(--sage-soft); }
   .bar-row td { position: relative; z-index: 1; }
   .bar-row td:first-child { font-weight: 700; }
+  /* The label sits ABOVE the bar: the fill is z-index 0, the label is a
+     positioned span at z-index 2, so the bar can never cover the name. */
+  .bar-row .lbl { position: relative; z-index: 2; display: inline-block; padding: 2px 8px 2px 10px; }
+  .range-row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 18px; align-items: center; }
+  .range-row .lbl { font-size: 13.5px; font-weight: 700; color: var(--ink-soft); margin-right: 2px; }
+  .range-btn { width: auto; padding: 9px 16px; font-size: 14px; background: #fff; color: var(--sage-deep); border: 1.5px solid var(--line-strong); }
+  .range-btn.active { background: var(--sage-deep); color: #fff; border-color: var(--sage-deep); }
+  .range-note { font-size: 13px; color: var(--muted); }
   .pill { display: inline-block; font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 999px; background: var(--sage-soft); color: var(--sage-deep); }
   .pill.honey { background: var(--honey-soft); color: var(--honey-deep); }
   .pill.clay { background: var(--clay-soft); color: var(--clay); }
@@ -181,11 +189,20 @@
       </div>
     </header>
 
+    <div class="range-row" id="rangeRow">
+      <span class="lbl">Show:</span>
+      <button class="range-btn active" data-range="24h" onclick="setRange('24h')">Last 24 hours</button>
+      <button class="range-btn" data-range="7d" onclick="setRange('7d')">Last 7 days</button>
+      <button class="range-btn" data-range="30d" onclick="setRange('30d')">Last 30 days</button>
+      <button class="range-btn" data-range="all" onclick="setRange('all')">All time</button>
+      <span class="range-note" id="rangeNote"></span>
+    </div>
+
     <div class="kpis">
       <div class="kpi green"><div class="num" id="onlineNow">&ndash;</div><div class="lbl">People on your site now</div><div class="sub" id="onlineSub">right this moment</div></div>
-      <div class="kpi"><div class="num" id="total24">&ndash;</div><div class="lbl">Visits in the last 24 hours</div><div class="sub" id="totalSub">all visitors, including AI</div><div class="trend flat" id="trend24"></div></div>
-      <div class="kpi sage"><div class="num" id="bots24">&ndash;</div><div class="lbl">AI &amp; bot visits (24h)</div><div class="sub" id="botsSub">search engines &amp; AI crawlers</div></div>
-      <div class="kpi clay"><div class="num" id="topPageCount">&ndash;</div><div class="lbl" id="topPageName">Most visited page</div><div class="sub">in the last 24 hours</div></div>
+      <div class="kpi"><div class="num" id="total24">&ndash;</div><div class="lbl" id="totalLabel">Visits in the last 24 hours</div><div class="sub" id="totalSub">all visitors, including AI</div><div class="trend flat" id="trend24"></div></div>
+      <div class="kpi sage"><div class="num" id="bots24">&ndash;</div><div class="lbl" id="botsLabel">AI &amp; bot visits (24h)</div><div class="sub" id="botsSub">search engines &amp; AI crawlers</div></div>
+      <div class="kpi clay"><div class="num" id="topPageCount">&ndash;</div><div class="lbl" id="topPageName">Most visited page</div><div class="sub" id="topPageSub">in the last 24 hours</div></div>
     </div>
 
     <div class="card">
@@ -213,8 +230,8 @@
     </div>
 
     <div class="card">
-      <h2>Visits over the last 24 hours</h2>
-      <p class="hint">Each bar is one hour. The gold bar is your busiest hour.</p>
+      <h2 id="chartTitle">Visits over the last 24 hours</h2>
+      <p class="hint" id="chartHint">Each bar is one hour. The gold bar is your busiest hour.</p>
       <div class="chart-wrap"><canvas id="chart" width="960" height="190"></canvas></div>
       <div class="chart-foot"><span id="chartStart">24 hours ago</span><span id="chartPeak"></span><span>now</span></div>
     </div>
@@ -227,8 +244,18 @@
       </div>
       <div class="card">
         <h2>Where visitors come from</h2>
-        <p class="hint">How people find you.</p>
+        <p class="hint">How people find you. Ads show as ads only when the link was tagged — a visit with no referrer shows as Direct, and no tracker can know more than that.</p>
         <table><thead><tr><th>Source</th><th>Visits</th></tr></thead><tbody id="srcBody"><tr><td colspan="2" class="muted">Loading&hellip;</td></tr></tbody></table>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Booking interest</h2>
+      <p class="hint">People heading toward a booking. Completed bookings happen inside Jane, so this shows interest — Book clicks and visits to the booking page — not finished bookings.</p>
+      <div class="kpis" style="margin-bottom:0;">
+        <div class="kpi green"><div class="num" id="bookClicks">&ndash;</div><div class="lbl">Book button clicks</div><div class="sub">in the selected period</div></div>
+        <div class="kpi"><div class="num" id="bookViews">&ndash;</div><div class="lbl">Visits to the booking page</div><div class="sub">/book page views</div></div>
+        <div class="kpi sage"><div class="num" id="bookRate">&ndash;</div><div class="lbl">Book clicks per 100 visits</div><div class="sub">book clicks &divide; all visits</div></div>
       </div>
     </div>
 
@@ -279,8 +306,10 @@ function prettyPage(p) {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 function prettySource(s) {
-  var m = { direct: "Direct — typed your address", google: "Google", bing: "Bing", facebook: "Facebook", instagram: "Instagram", site: "From your own site", other: "Other websites", "server-log": "Search engines" };
-  return m[s] || (s ? s.charAt(0).toUpperCase() + s.slice(1) : "Direct");
+  var m = { direct: "Direct — typed your address", google: "Google", "google-ads": "Google Ads", bing: "Bing", "bing-ads": "Bing Ads", facebook: "Facebook", "facebook-ads": "Facebook Ads", instagram: "Instagram", "instagram-ads": "Instagram Ads", tiktok: "TikTok", "tiktok-ads": "TikTok Ads", linkedin: "LinkedIn", youtube: "YouTube", x: "X (Twitter)", pinterest: "Pinterest", duckduckgo: "DuckDuckGo", yahoo: "Yahoo", ads: "Paid ads", site: "From your own site", other: "Other websites", "server-log": "Search engines" };
+  if (m[s]) return m[s];
+  if (s && s.slice(-4) === "-ads") return s.slice(0, -4).charAt(0).toUpperCase() + s.slice(1, -4) + " Ads";
+  return s ? s.charAt(0).toUpperCase() + s.slice(1) : "Direct";
 }
 function prettyWhere(tz) {
   if (!tz) return "Somewhere nearby";
@@ -553,24 +582,39 @@ function drawMap() {
 function mapLoop() { drawMap(); requestAnimationFrame(mapLoop); }
 requestAnimationFrame(mapLoop);
 
-/* ---------- Hourly chart ---------- */
-function drawChart(events) {
+/* ---------- Time range ---------- */
+var currentRange = "24h";
+var RANGE_LABELS = { "24h": "last 24 hours", "7d": "last 7 days", "30d": "last 30 days", "all": "all time" };
+function setRange(r) {
+  if (!RANGE_LABELS[r]) return;
+  currentRange = r;
+  document.querySelectorAll(".range-btn").forEach(function (b) { b.classList.toggle("active", b.getAttribute("data-range") === r); });
+  loadLive();
+}
+
+/* ---------- Hourly/daily chart ---------- */
+function drawChart(events, buckets, bucketKind, rangeName) {
   var cv = document.getElementById("chart");
   if (!cv) return;
   var ctx = cv.getContext("2d");
   var W = cv.width, H = cv.height;
   ctx.clearRect(0, 0, W, H);
   var now = Date.now() / 1000;
-  var buckets = new Array(24).fill(0);
-  (events || []).forEach(function (e) {
-    var h = Math.floor((now - (e.ts || 0)) / 3600);
-    if (h >= 0 && h < 24) buckets[23 - h]++;
-  });
-  var max = Math.max.apply(null, buckets.concat([1]));
+  var isDay = bucketKind === "day";
+  var n = buckets && buckets.length ? buckets.length : 24;
+  var bucketList = buckets && buckets.length ? buckets : (function () {
+    var b = new Array(24).fill(0);
+    (events || []).forEach(function (e) {
+      var h = Math.floor((now - (e.ts || 0)) / 3600);
+      if (h >= 0 && h < 24) b[23 - h]++;
+    });
+    return b;
+  })();
+  var max = Math.max.apply(null, bucketList.concat([1]));
   var padL = 8, padR = 8, padT = 14, padB = 22;
-  var bw = (W - padL - padR) / 24;
-  var peak = 0; buckets.forEach(function (v, i) { if (v > buckets[peak]) peak = i; });
-  buckets.forEach(function (v, i) {
+  var bw = (W - padL - padR) / n;
+  var peak = 0; bucketList.forEach(function (v, i) { if (v > bucketList[peak]) peak = i; });
+  bucketList.forEach(function (v, i) {
     var x = padL + i * bw + bw * 0.18;
     var w = bw * 0.64;
     var hgt = Math.max(v > 0 ? 4 : 0, (H - padT - padB) * (v / max));
@@ -579,15 +623,16 @@ function drawChart(events) {
     ctx.roundRect(x, y, w, hgt, [5, 5, 0, 0]);
     ctx.fillStyle = i === peak ? "#d98e1f" : (v > 0 ? "#6d7a5f" : "#e9dfc9");
     ctx.fill();
-    if (v > 0) {
+    if (v > 0 && bw > 22) {
       ctx.fillStyle = "#57452f"; ctx.font = "600 11px 'Nunito Sans', sans-serif"; ctx.textAlign = "center";
       ctx.fillText(String(v), x + w / 2, y - 4);
     }
   });
   ctx.fillStyle = "#7a6750"; ctx.font = "12px 'Nunito Sans', sans-serif"; ctx.textAlign = "left";
-  var start = new Date((now - 24 * 3600) * 1000);
-  document.getElementById("chartStart").textContent = "24h ago · " + start.toLocaleTimeString([], { hour: "numeric" });
-  document.getElementById("chartPeak").textContent = buckets[peak] > 0 ? ("Busiest hour: " + buckets[peak] + " visit" + (buckets[peak] === 1 ? "" : "s")) : "No visits in the last 24 hours";
+  var spanSecs = isDay ? n * 24 * 3600 : n * 3600;
+  var start = new Date((now - spanSecs) * 1000);
+  document.getElementById("chartStart").textContent = (isDay ? n + " day" + (n === 1 ? "" : "s") + " ago" : "24h ago · " + start.toLocaleTimeString([], { hour: "numeric" }));
+  document.getElementById("chartPeak").textContent = bucketList[peak] > 0 ? ("Busiest " + (isDay ? "day" : "hour") + ": " + bucketList[peak] + " visit" + (bucketList[peak] === 1 ? "" : "s")) : "No visits in this period";
 }
 
 /* ---------- Data ---------- */
@@ -596,13 +641,13 @@ function renderBarRows(tbody, rows, max, cls) {
   if (!rows.length) { el.innerHTML = "<tr><td colspan='2' class='muted'>No visits yet.</td></tr>"; return; }
   el.innerHTML = rows.map(function (kv) {
     var pct = max > 0 ? Math.round((kv[1] / max) * 100) : 0;
-    return "<tr class='bar-row " + (cls || "") + "'><td><span class='fill' style='width:" + pct + "%'></span>" + esc(kv[0]) + "</td><td>" + kv[1] + "</td></tr>";
+    return "<tr class='bar-row " + (cls || "") + "'><td><span class='fill' style='width:" + pct + "%'></span><span class='lbl'>" + esc(kv[0]) + "</span></td><td>" + kv[1] + "</td></tr>";
   }).join("");
 }
 
 async function loadLive() {
   try {
-    var r = await fetch(API + "/live?device_id=" + encodeURIComponent(deviceId) + "&code=" + encodeURIComponent(code));
+    var r = await fetch(API + "/live?range=" + encodeURIComponent(currentRange) + "&device_id=" + encodeURIComponent(deviceId) + "&code=" + encodeURIComponent(code));
     var j = await r.json();
     if (j.error) {
       localStorage.removeItem("ac_device_code");
@@ -616,9 +661,27 @@ async function loadLive() {
     }
     setConn(true);
     lastData = j;
+    var rangeLabel = RANGE_LABELS[j.range || currentRange] || RANGE_LABELS[currentRange];
+    var total = (typeof j.total === "number" ? j.total : j.total_24h);
+    var botsTotal = (typeof j.bots_total === "number" ? j.bots_total : j.bots_24h);
     document.getElementById("onlineNow").textContent = j.online_now;
-    document.getElementById("total24").textContent = j.total_24h;
-    document.getElementById("bots24").textContent = j.bots_24h;
+    document.getElementById("total24").textContent = total;
+    document.getElementById("bots24").textContent = botsTotal;
+    document.getElementById("totalLabel").textContent = "Visits in the " + rangeLabel;
+    document.getElementById("botsLabel").textContent = "AI & bot visits (" + rangeLabel + ")";
+    document.getElementById("topPageSub").textContent = "in the " + rangeLabel;
+    document.getElementById("chartTitle").textContent = "Visits over the " + rangeLabel;
+    document.getElementById("chartHint").textContent = (j.bucket === "day" ? "Each bar is one day. The gold bar is your busiest day." : "Each bar is one hour. The gold bar is your busiest hour.");
+    var note = document.getElementById("rangeNote");
+    if (j.range === "all" && j.retained_from) {
+      note.textContent = "All time goes back to " + new Date(j.retained_from * 1000).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" }) + " — as far back as saved data reaches.";
+    } else {
+      note.textContent = "";
+    }
+    /* booking funnel */
+    document.getElementById("bookClicks").textContent = (typeof j.book_clicks === "number" ? j.book_clicks : "–");
+    document.getElementById("bookViews").textContent = (typeof j.book_page_views === "number" ? j.book_page_views : "–");
+    document.getElementById("bookRate").textContent = (typeof j.book_clicks === "number" && total > 0) ? Math.round(j.book_clicks / total * 100) : "–";
 
     /* trend: last 6h vs previous 6h */
     var now = j.now || Math.floor(Date.now() / 1000);
@@ -681,7 +744,7 @@ async function loadLive() {
     var botEl = document.getElementById("botBody");
     botEl.innerHTML = botRows.length ? botRows.map(function (kv) {
       return "<tr><td>" + esc(kv[0]) + " <span class='pill'>AI</span></td><td>" + kv[1] + "</td></tr>";
-    }).join("") : "<tr><td colspan='2' class='muted'>No AI visitors in the last 24 hours.</td></tr>";
+    }).join("") : "<tr><td colspan='2' class='muted'>No AI visitors in this period.</td></tr>";
 
     /* live list + map dots */
     var online = j.online || [];
@@ -722,7 +785,7 @@ async function loadLive() {
       return "<li><span>" + esc(label) + pill + " — " + esc(prettyPage(e.page || "/")) + "</span><span>" + fmtTime(e.ts) + "</span></li>";
     }).join("") : "<li><span class='muted'>No visits yet.</span></li>";
 
-    drawChart(recent);
+    drawChart(recent, j.buckets, j.bucket, j.range || currentRange);
     document.getElementById("refreshNote").textContent = "Last updated " + new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) + " — updates every 30 seconds.";
   } catch (e) {
     setConn(false);
