@@ -37,7 +37,9 @@ MAX_FAILED_ATTEMPTS = 5             # wrong-code guesses before a device is lock
 LOCKOUT_SECONDS = 15 * 60           # 15-minute lockout after too many wrong guesses
 
 ONLINE_WINDOW = 75          # seconds since last heartbeat to count as "on the site now"
-MAX_EVENTS = 2000           # keep the newest N events in the file
+MAX_EVENTS = 20000          # keep the newest N events in the file (~months at ~100 visits/day)
+
+RANGES = {"24h": 24 * 3600, "7d": 7 * 24 * 3600, "30d": 30 * 24 * 3600, "all": None}
 
 AI_PATTERNS = [
     ("GPTBot", "OpenAI"), ("ChatGPT-User", "OpenAI"), ("OAI-SearchBot", "OpenAI"),
@@ -102,21 +104,63 @@ def _ai_match(ua: str):
     return None
 
 
-def _source(referrer: str, page: str) -> str:
-    r = (referrer or "").lower()
+def _host_source(r: str) -> str:
+    """Source bucket from a referrer host string (no UTM tags)."""
     if not r:
         return "direct"
     if "google." in r:
         return "google"
     if "bing." in r:
         return "bing"
+    if "duckduckgo." in r:
+        return "duckduckgo"
+    if "yahoo." in r:
+        return "yahoo"
     if "facebook.com" in r or "fb." in r:
         return "facebook"
     if "instagram.com" in r:
         return "instagram"
+    if "tiktok.com" in r:
+        return "tiktok"
+    if "linkedin.com" in r:
+        return "linkedin"
+    if "youtube.com" in r or "youtu.be" in r:
+        return "youtube"
+    if "twitter.com" in r or "x.com" in r:
+        return "x"
+    if "pinterest." in r:
+        return "pinterest"
     if "abundantcornercounselling.com" in r:
         return "site"
     return "other"
+
+
+def _source(referrer: str, page: str, utm_source: str = "", utm_medium: str = "") -> str:
+    """Where a visitor came from. UTM tags win (they say exactly which
+    campaign/link brought the visitor); otherwise the referrer host is
+    bucketed. Paid mediums (cpc/ppc/paid) are labelled as ads, e.g.
+    'google-ads'. No referrer and no UTM tags means 'direct' — the
+    visitor typed the address or used a bookmark, and no tracker can
+    know more than that."""
+    us = (utm_source or "").strip().lower()
+    um = (utm_medium or "").strip().lower()
+    r = (referrer or "").lower()
+    if um in ("cpc", "ppc", "paid", "paid-search", "display", "paid-social", "social-paid"):
+        base = us or _host_source(r)
+        if base == "direct":
+            return "ads"
+        return base + "-ads"
+    if us:
+        return us
+    return _host_source(r)
+
+
+def _referrer_host(referrer: str) -> str:
+    try:
+        from urllib.parse import urlparse
+        return (urlparse(referrer or "").netloc or "")[:120]
+    except Exception:
+        return ""
 
 
 # --- Access codes for Yeukai's dashboard -----------------------------------
@@ -356,11 +400,19 @@ async def hit(req: Request):
     ua = str(body.get("ua") or "")[:300]
     page = str(body.get("page") or "/")[:200]
     ai = _ai_match(ua)
+    kind = str(body.get("kind") or "")[:20].lower()
+    utm_source = str(body.get("utm_source") or "")[:80]
+    utm_medium = str(body.get("utm_medium") or "")[:80]
+    utm_campaign = str(body.get("utm_campaign") or "")[:120]
     ev = {
-        "kind": "bot" if ai else "visit",
+        "kind": "book" if kind == "book" else ("bot" if ai else "visit"),
         "site": _site(body),
         "page": page,
-        "source": _source(str(body.get("referrer") or ""), page),
+        "source": _source(str(body.get("referrer") or ""), page, utm_source, utm_medium),
+        "referrer_host": _referrer_host(str(body.get("referrer") or "")),
+        "utm_source": utm_source,
+        "utm_medium": utm_medium,
+        "utm_campaign": utm_campaign,
         "where": str(body.get("tz") or "")[:60],
         "device": _device_family(ua),
         "ua": ua[:120],
@@ -422,7 +474,23 @@ def live(req: Request):
     # Only this site's events (older events have no site field: they count
     # as 'abundant').
     events = [e for e in events if e.get("site", "abundant") == site]
-    recent = [e for e in events if now - e.get("ts", 0) < 24 * 3600][-100:]
+    # Time range: ?range=24h (default) | 7d | 30d | all. "all" is everything
+    # retained in the file (MAX_EVENTS newest events).
+    range_name = (req.query_params.get("range") or "24h")[:10].lower()
+    window = RANGES.get(range_name, RANGES["24h"])
+    if window is None:
+        window_events = list(events)
+    else:
+        window_events = [e for e in events if now - e.get("ts", 0) < window]
+    # Booking clicks are their own event kind: counted separately and
+    # excluded from visit totals and page/source aggregates.
+    book_events = [e for e in window_events if e.get("kind") == "book"]
+    visits = [e for e in window_events if e.get("kind") != "book"]
+    recent = [e for e in visits if window is None or now - e.get("ts", 0) < window][-100:]
+    # For the 24h default, recent is the last 24h; for longer ranges the
+    # aggregates below use the full window, while `recent` stays the
+    # newest 100 for the feed/chart.
+    agg_events = visits if window is None else [e for e in visits if now - e.get("ts", 0) < window]
     online = [e for e in recent if now - e.get("ts", 0) < ONLINE_WINDOW]
     # de-duplicate online so one tab counts once. When an event carries
     # real coordinates, dedupe by (lat, lon, page, device) so two visitors
@@ -440,7 +508,7 @@ def live(req: Request):
         online_now.append(e)
     by_page, by_source, by_where, by_device = {}, {}, {}, {}
     by_city = {}
-    for e in recent:
+    for e in agg_events:
         by_page[e.get("page", "/")] = by_page.get(e.get("page", "/"), 0) + 1
         by_source[e.get("source", "direct")] = by_source.get(e.get("source", "direct"), 0) + 1
         if e.get("where"):
@@ -452,20 +520,51 @@ def live(req: Request):
             by_city[ck] = by_city.get(ck, 0) + 1
         elif e.get("where"):
             by_city[e["where"]] = by_city.get(e["where"], 0) + 1
-    bots = [e for e in recent if e.get("kind") == "bot"]
+    bots = [e for e in agg_events if e.get("kind") == "bot"]
+    # Booking funnel over the same window: Book-button clicks (kind=book)
+    # plus views of the /book page itself.
+    book_clicks = len(book_events)
+    book_page_views = sum(1 for e in agg_events if e.get("page") == "/book")
+    # Chart buckets, computed server-side so long ranges are not capped
+    # by the 100-event feed: hourly for 24h, daily otherwise.
+    if range_name == "24h":
+        n_buckets, bucket_secs = 24, 3600
+    elif range_name == "7d":
+        n_buckets, bucket_secs = 7, 24 * 3600
+    elif range_name == "30d":
+        n_buckets, bucket_secs = 30, 24 * 3600
+    else:
+        span_days = 1
+        if agg_events:
+            oldest = min(e.get("ts", now) for e in agg_events)
+            span_days = max(1, min(60, int((now - oldest) / (24 * 3600)) + 1))
+        n_buckets, bucket_secs = span_days, 24 * 3600
+    buckets = [0] * n_buckets
+    for e in agg_events:
+        idx = n_buckets - 1 - int((now - e.get("ts", now)) / bucket_secs)
+        if 0 <= idx < n_buckets:
+            buckets[idx] += 1
     return {
         "now": int(now),
+        "range": range_name,
         "online_now": len(online_now),
         "online": online_now[:20],
         "recent": list(reversed(recent))[:100],
-        "total_24h": len(recent),
+        "total": len(agg_events),
+        "total_24h": len(agg_events),
         "by_page": by_page,
         "by_source": by_source,
         "by_where": by_where,
         "by_city": by_city,
         "by_device": by_device,
         "bots_24h": len(bots),
+        "bots_total": len(bots),
         "bots": list(reversed(bots))[:50],
+        "book_clicks": book_clicks,
+        "book_page_views": book_page_views,
+        "buckets": buckets,
+        "bucket": "hour" if range_name == "24h" else "day",
+        "retained_from": int(min((e.get("ts", now) for e in events), default=now)),
     }
 
 
