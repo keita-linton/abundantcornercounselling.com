@@ -266,7 +266,7 @@
       <div class="kpis" style="margin-bottom:0;">
         <div class="kpi green"><div class="num" id="bookClicks">&ndash;</div><div class="lbl">Book button clicks</div><div class="sub">in the selected period</div></div>
         <div class="kpi"><div class="num" id="bookViews">&ndash;</div><div class="lbl">Visits to the booking page</div><div class="sub">/book page views</div></div>
-        <div class="kpi sage"><div class="num" id="bookRate">&ndash;</div><div class="lbl">Book clicks per 100 visits</div><div class="sub">book clicks &divide; all visits</div></div>
+        <div class="kpi sage"><div class="num" id="bookRate">&ndash;</div><div class="lbl">Book clicks per 100 people</div><div class="sub">book clicks &divide; real visitors</div></div>
       </div>
     </div>
 
@@ -850,10 +850,14 @@ async function loadLive() {
     var rangeLabel = RANGE_LABELS[j.range || currentRange] || RANGE_LABELS[currentRange];
     var total = (typeof j.total === "number" ? j.total : j.total_24h);
     var botsTotal = (typeof j.bots_total === "number" ? j.bots_total : j.bots_24h);
+    /* Headline is people, not raw pings: one open tab reports every 30 s,
+       so the event count is not a visitor count. */
+    var people = (typeof j.visitors === "number" ? j.visitors : null);
     document.getElementById("onlineNow").textContent = j.online_now;
-    document.getElementById("total24").textContent = total;
+    document.getElementById("total24").textContent = (people !== null ? people : total);
     document.getElementById("bots24").textContent = botsTotal;
-    document.getElementById("totalLabel").textContent = "Visits in the " + rangeLabel;
+    document.getElementById("totalLabel").textContent = (people !== null ? "People in the " : "Visits in the ") + rangeLabel;
+    document.getElementById("totalSub").textContent = (people !== null ? total + " page reports · bots not counted" : "all visitors, including AI");
     document.getElementById("botsLabel").textContent = "AI & bot visits (" + rangeLabel + ")";
     document.getElementById("topPageSub").textContent = "in the " + rangeLabel;
     document.getElementById("chartTitle").textContent = "Visits over the " + rangeLabel;
@@ -867,7 +871,8 @@ async function loadLive() {
     /* booking funnel */
     document.getElementById("bookClicks").textContent = (typeof j.book_clicks === "number" ? j.book_clicks : "–");
     document.getElementById("bookViews").textContent = (typeof j.book_page_views === "number" ? j.book_page_views : "–");
-    document.getElementById("bookRate").textContent = (typeof j.book_clicks === "number" && total > 0) ? Math.round(j.book_clicks / total * 100) : "–";
+    var rateBase = (people !== null && people > 0) ? people : total;
+    document.getElementById("bookRate").textContent = (typeof j.book_clicks === "number" && rateBase > 0) ? Math.round(j.book_clicks / rateBase * 100) : "–";
 
     /* trend: last 6h vs previous 6h */
     var now = j.now || Math.floor(Date.now() / 1000);
@@ -902,8 +907,8 @@ async function loadLive() {
     var maxSrc = srcs.length ? srcs[0][1] : 0;
     renderBarRows("srcBody", srcs.map(function (kv) { return [prettySource(kv[0]), kv[1]]; }), maxSrc, "sage");
 
-    /* devices */
-    var dev = j.by_device || {};
+    /* devices — per person when the collector reports it, else per event */
+    var dev = (j.by_device_visitors && Object.keys(j.by_device_visitors).length) ? j.by_device_visitors : (j.by_device || {});
     var total = (dev.desktop || 0) + (dev.mobile || 0) + (dev.tablet || 0);
     var seg = document.getElementById("devSeg");
     var leg = document.getElementById("devLegend");
