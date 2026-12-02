@@ -373,29 +373,59 @@
   });
 })();
 
-/* --- Message Yeukai widget (Dec 2, 2026) ---
-   A chat-style panel that sends the visitor's message to Yeukai by email
-   (FormSubmit AJAX, same inbox as the booking form). It is NOT live chat:
-   the panel says plainly that Yeukai replies within one business day.
-   It asks only for name, email and a message — no health details.
+/* --- Live chat with Yeukai (Dec 2, 2026) ---
+   Real two-way chat on the existing collector (FastAPI on Fly).
+   Polling only — no WebSockets. The visitor's id is a random UUID kept
+   in localStorage; no account, no IP stored server-side.
+   - If Yeukai's dashboard is open, she is online: live thread.
+   - If not, the panel says she is away and offers a leave-a-message
+     form (name + email + message) so she can reply by email later.
+   The panel always states she replies within one business day, and it
+   asks only for name/email/message — no health details.
    Injected here so it appears on every page, since every page loads
-   this file. */
+   this file. REPLACES the earlier message-form widget. */
 (function(){
   if (document.getElementById("acChatBtn")) return;
+  var EP = "https://abundant-traffic.fly.dev";
+  var KEY = "258kL7yo5KeaBz4N5RHLxwcxFvlaNCY3";
+  var visitorId = null;
+  try {
+    visitorId = localStorage.getItem("ac_visitor_id");
+    if (!visitorId) {
+      visitorId = (crypto.randomUUID ? crypto.randomUUID() : "v-" + Date.now() + "-" + Math.random().toString(36).slice(2, 10));
+      localStorage.setItem("ac_visitor_id", visitorId);
+    }
+  } catch (e) {
+    visitorId = "v-" + Date.now() + "-" + Math.random().toString(36).slice(2, 10);
+  }
+  var lastTs = 0;
+  var pollTimer = null;
+  var online = false;
+  var awayMode = false;
+
   var CSS = "#acChatBtn{position:fixed;right:18px;bottom:18px;z-index:60;background:var(--honey-deep,#a96a0b);color:#fff;border:none;border-radius:999px;padding:12px 20px;font:800 1rem 'Nunito Sans',system-ui,sans-serif;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,.25)}"
-    + "#acChatPanel{position:fixed;right:18px;bottom:76px;z-index:60;width:340px;max-width:calc(100vw - 36px);background:var(--surface,#fffdf7);color:var(--ink,#2e2115);border:1px solid var(--line,#e3d9c6);border-radius:16px;box-shadow:0 8px 32px rgba(0,0,0,.25);display:none;overflow:hidden;font-family:'Nunito Sans',system-ui,sans-serif}"
+    + "#acChatPanel{position:fixed;right:18px;bottom:76px;z-index:60;width:350px;max-width:calc(100vw - 36px);background:var(--surface,#fffdf7);color:var(--ink,#2e2115);border:1px solid var(--line,#e3d9c6);border-radius:16px;box-shadow:0 8px 32px rgba(0,0,0,.25);display:none;overflow:hidden;font-family:'Nunito Sans',system-ui,sans-serif}"
     + "#acChatPanel.open{display:block}"
     + ".acChatHead{display:flex;justify-content:space-between;align-items:center;background:var(--honey-deep,#a96a0b);color:#fff;padding:12px 14px;font-weight:800}"
     + ".acChatHead button{background:none;border:none;color:#fff;font-size:1.2rem;cursor:pointer;line-height:1;padding:2px 6px}"
     + ".acChatBody{padding:14px}"
     + ".acChatBody p{margin:0 0 10px;font-size:.92rem;line-height:1.5}"
+    + ".acChatStatusLine{font-size:.85rem;font-weight:700;margin-bottom:10px}"
+    + ".acChatStatusLine .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}"
+    + ".acChatStatusLine.on .dot{background:#4c8a3f}"
+    + ".acChatStatusLine.off .dot{background:#b2603c}"
+    + ".acChatMsgs{max-height:260px;overflow-y:auto;margin:0 0 10px}"
+    + ".acChatMsg{max-width:88%;padding:8px 11px;border-radius:12px;margin:0 0 7px;font-size:.93rem;line-height:1.45;white-space:pre-wrap;word-wrap:break-word}"
+    + ".acChatMsg.visitor{background:var(--surface-2,#f6efe1);border:1px solid var(--line,#e3d9c6)}"
+    + ".acChatMsg.yeukai{background:var(--sage-soft,#e6ead9);margin-left:auto}"
+    + ".acChatMsg .cwhen{display:block;font-size:11px;color:var(--muted,#7a6750);margin-top:3px}"
     + ".acChatBody label{display:block;font-size:.85rem;font-weight:700;margin:8px 0 3px}"
     + ".acChatBody input,.acChatBody textarea{width:100%;box-sizing:border-box;padding:9px 10px;border:1px solid var(--line,#e3d9c6);border-radius:8px;font:inherit;font-size:.95rem;background:var(--bg,#faf3e3);color:var(--ink,#2e2115)}"
-    + ".acChatBody textarea{min-height:84px;resize:vertical}"
+    + ".acChatBody textarea{min-height:70px;resize:vertical}"
     + ".acChatSend{width:100%;margin-top:12px;background:var(--honey-deep,#a96a0b);color:#fff;border:none;border-radius:999px;padding:11px;font:800 1rem inherit;cursor:pointer}"
     + ".acChatSend:disabled{opacity:.6;cursor:default}"
     + ".acChatNote{font-size:.8rem;color:var(--muted,#7a6750)}"
-    + ".acChatStatus{margin-top:10px;font-size:.92rem;font-weight:700}";
+    + ".acChatInfo{font-size:.92rem;font-weight:700;margin-top:10px}";
   var st = document.createElement("style");
   st.textContent = CSS;
   document.head.appendChild(st);
@@ -405,59 +435,146 @@
   btn.type = "button";
   btn.setAttribute("aria-expanded", "false");
   btn.setAttribute("aria-controls", "acChatPanel");
-  btn.textContent = "Message Yeukai";
+  btn.textContent = "Chat with Yeukai";
   document.body.appendChild(btn);
 
   var panel = document.createElement("div");
   panel.id = "acChatPanel";
   panel.setAttribute("role", "dialog");
-  panel.setAttribute("aria-label", "Message Yeukai");
-  panel.innerHTML = '<div class="acChatHead"><span>Message Yeukai</span><button type="button" id="acChatClose" aria-label="Close">\u00d7</button></div>'
+  panel.setAttribute("aria-label", "Chat with Yeukai");
+  panel.innerHTML = '<div class="acChatHead"><span>Chat with Yeukai</span><button type="button" id="acChatClose" aria-label="Close">\u00d7</button></div>'
     + '<div class="acChatBody">'
-    + '<p>This is not live chat. Send a message and Yeukai will reply by email within one business day. For a booking, use the free consultation instead.</p>'
+    + '<div class="acChatStatusLine off" id="acChatStatus"><span class="dot"></span><span id="acChatStatusText">Checking\u2026</span></div>'
+    + '<div class="acChatMsgs" id="acChatMsgs"></div>'
     + '<form id="acChatForm" novalidate>'
-    + '<label for="acChatName">Your name</label><input id="acChatName" name="name" type="text" autocomplete="name" required />'
-    + '<label for="acChatEmail">Your email</label><input id="acChatEmail" name="email" type="email" autocomplete="email" required />'
+    + '<div id="acChatAwayFields" style="display:none">'
+    + '<label for="acChatName">Your name</label><input id="acChatName" name="name" type="text" autocomplete="name" />'
+    + '<label for="acChatEmail">Your email</label><input id="acChatEmail" name="email" type="email" autocomplete="email" />'
+    + '</div>'
     + '<label for="acChatMsg">Your message</label><textarea id="acChatMsg" name="message" required></textarea>'
     + '<p class="acChatNote">Please don\u2019t share sensitive health details here \u2014 save those for your consultation.</p>'
-    + '<button class="acChatSend" type="submit">Send message</button>'
-    + '<p class="acChatStatus" id="acChatStatus" role="status"></p>'
+    + '<button class="acChatSend" type="submit" id="acChatSendBtn">Send message</button>'
+    + '<p class="acChatInfo" id="acChatInfo" role="status"></p>'
     + '</form></div>';
   document.body.appendChild(panel);
 
-  function setOpen(open){
+  function fmtTime(ts) {
+    try { return new Date(ts * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); } catch (e) { return ""; }
+  }
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (m) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]; });
+  }
+  function renderMsgs(msgs) {
+    var box = document.getElementById("acChatMsgs");
+    if (!box) return;
+    box.innerHTML = msgs.map(function (m) {
+      return "<div class='acChatMsg " + (m.from === "yeukai" ? "yeukai" : "visitor") + "'>" + esc(m.text)
+        + "<span class='cwhen'>" + (m.from === "yeukai" ? "Yeukai" : "You") + " · " + fmtTime(m.ts) + "</span></div>";
+    }).join("");
+    box.scrollTop = box.scrollHeight;
+  }
+  function setStatus(isOnline) {
+    online = isOnline;
+    awayMode = !isOnline;
+    var line = document.getElementById("acChatStatus");
+    var txt = document.getElementById("acChatStatusText");
+    var away = document.getElementById("acChatAwayFields");
+    var sendBtn = document.getElementById("acChatSendBtn");
+    if (!line) return;
+    line.classList.toggle("on", isOnline);
+    line.classList.toggle("off", !isOnline);
+    if (isOnline) {
+      txt.textContent = "Yeukai is online — chat live now.";
+      away.style.display = "none";
+      sendBtn.textContent = "Send message";
+    } else {
+      txt.textContent = "Yeukai is away right now. Leave a message and she will reply by email within one business day.";
+      away.style.display = "";
+      sendBtn.textContent = "Leave a message";
+    }
+  }
+  function poll() {
+    fetch(EP + "/chat/poll?key=" + encodeURIComponent(KEY) + "&visitor_id=" + encodeURIComponent(visitorId) + "&after=" + lastTs)
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (!j.ok) return;
+        setStatus(!!j.online);
+        (j.messages || []).forEach(function (m) {
+          if (m.ts > lastTs) lastTs = m.ts;
+        });
+        if ((j.messages || []).length) {
+          var box = document.getElementById("acChatMsgs");
+          if (box && box.querySelectorAll(".acChatMsg").length === 0) { pollFull(); return; }
+          (j.messages || []).forEach(function (m) {
+            var d = document.createElement("div");
+            d.className = "acChatMsg " + (m.from === "yeukai" ? "yeukai" : "visitor");
+            d.innerHTML = esc(m.text) + "<span class='cwhen'>" + (m.from === "yeukai" ? "Yeukai" : "You") + " · " + fmtTime(m.ts) + "</span>";
+            box.appendChild(d);
+          });
+          if (box) box.scrollTop = box.scrollHeight;
+        }
+      }).catch(function () {});
+  }
+  function pollFull() {
+    fetch(EP + "/chat/poll?key=" + encodeURIComponent(KEY) + "&visitor_id=" + encodeURIComponent(visitorId) + "&after=0")
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (!j.ok) return;
+        setStatus(!!j.online);
+        renderMsgs(j.messages || []);
+        (j.messages || []).forEach(function (m) { if (m.ts > lastTs) lastTs = m.ts; });
+      }).catch(function () {});
+  }
+  function setOpen(open) {
     panel.classList.toggle("open", open);
     btn.setAttribute("aria-expanded", open ? "true" : "false");
-    if (open) { var n = document.getElementById("acChatName"); if (n) n.focus(); }
-  }
-  btn.addEventListener("click", function(){ setOpen(!panel.classList.contains("open")); });
-  document.getElementById("acChatClose").addEventListener("click", function(){ setOpen(false); });
-  document.addEventListener("keydown", function(e){ if (e.key === "Escape") setOpen(false); });
-
-  document.getElementById("acChatForm").addEventListener("submit", function(e){
-    e.preventDefault();
-    var status = document.getElementById("acChatStatus");
-    var name = document.getElementById("acChatName").value.trim();
-    var email = document.getElementById("acChatEmail").value.trim();
-    var msg = document.getElementById("acChatMsg").value.trim();
-    if (!name || !email || !msg || email.indexOf("@") === -1) {
-      status.textContent = "Please fill in your name, a valid email, and a message.";
-      return;
+    if (open) {
+      pollFull();
+      if (pollTimer) clearInterval(pollTimer);
+      pollTimer = setInterval(poll, 3000);
+      var ta = document.getElementById("acChatMsg");
+      if (ta) ta.focus();
+    } else if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
     }
-    var sendBtn = panel.querySelector(".acChatSend");
+  }
+  btn.addEventListener("click", function () { setOpen(!panel.classList.contains("open")); });
+  document.getElementById("acChatClose").addEventListener("click", function () { setOpen(false); });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") setOpen(false); });
+
+  document.getElementById("acChatForm").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var info = document.getElementById("acChatInfo");
+    var msgEl = document.getElementById("acChatMsg");
+    var text = msgEl.value.trim();
+    if (!text) { info.textContent = "Please write a message first."; return; }
+    var payload = { key: KEY, visitor_id: visitorId, text: text };
+    if (awayMode) {
+      var nm = document.getElementById("acChatName").value.trim();
+      var em = document.getElementById("acChatEmail").value.trim();
+      if (!nm || !em || em.indexOf("@") === -1) { info.textContent = "Please add your name and a valid email so Yeukai can reply."; return; }
+      payload.name = nm;
+      payload.email = em;
+    }
+    var sendBtn = document.getElementById("acChatSendBtn");
     sendBtn.disabled = true;
-    status.textContent = "Sending\u2026";
-    fetch("https://formsubmit.co/ajax/info@abundantcornercounselling.com", {
+    info.textContent = "Sending\u2026";
+    fetch(EP + "/chat/send", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "Accept": "application/json" },
-      body: JSON.stringify({ name: name, email: email, message: msg, _subject: "Website chat message from abundantcornercounselling.com", _honey: "" })
-    }).then(function(r){ return r.json(); }).then(function(){
-      status.textContent = "Thanks \u2014 your message is on its way. Yeukai replies by email within one business day.";
-      document.getElementById("acChatForm").reset();
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    }).then(function (r) { return r.json(); }).then(function (j) {
       sendBtn.disabled = false;
-    }).catch(function(){
-      status.textContent = "That didn\u2019t send. Please email info@abundantcornercounselling.com instead.";
+      if (!j.ok) { info.textContent = "That didn\u2019t send. Please email info@abundantcornercounselling.com instead."; return; }
+      msgEl.value = "";
+      info.textContent = awayMode
+        ? "Thanks — your message is with Yeukai. She will reply by email within one business day."
+        : "Sent. Yeukai will reply here shortly.";
+      pollFull();
+    }).catch(function () {
       sendBtn.disabled = false;
+      info.textContent = "That didn\u2019t send. Please email info@abundantcornercounselling.com instead.";
     });
   });
 })();
