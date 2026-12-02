@@ -153,6 +153,27 @@
     .brand h1 { font-size: 30px; }
     .kpi .num { font-size: 34px; }
   }
+  /* live chat with visitors */
+  .chat-presence { display: inline-block; font-size: 13px; font-weight: 700; padding: 4px 10px; border-radius: 999px; background: var(--sage-soft); color: var(--sage-deep); margin-left: 8px; vertical-align: middle; }
+  .chat-presence.away { background: var(--honey-soft); color: var(--honey-deep); }
+  .chat-list { list-style: none; margin: 0; padding: 0; }
+  .chat-list li { display: flex; justify-content: space-between; gap: 10px; padding: 11px 4px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .chat-list li:last-child { border-bottom: none; }
+  .chat-list li:hover { background: var(--surface-2); }
+  .chat-list .cname { font-weight: 700; }
+  .chat-list .cprev { color: var(--muted); font-size: 13px; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 52vw; }
+  .chat-list .ctime { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .chat-unread { display: inline-block; min-width: 20px; text-align: center; background: var(--honey); color: #fff; border-radius: 999px; font-size: 12px; font-weight: 800; padding: 1px 6px; margin-left: 6px; vertical-align: middle; }
+  .chat-thread { display: none; }
+  .chat-thread.open { display: block; }
+  .chat-msgs { max-height: 320px; overflow-y: auto; border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin: 10px 0; background: var(--surface-2); }
+  .chat-msg { max-width: 85%; padding: 8px 12px; border-radius: 12px; margin: 0 0 8px; font-size: 14px; line-height: 1.45; white-space: pre-wrap; word-wrap: break-word; }
+  .chat-msg.visitor { background: var(--surface); border: 1px solid var(--line); }
+  .chat-msg.yeukai { background: var(--sage-soft); margin-left: auto; }
+  .chat-msg .cwhen { display: block; font-size: 11px; color: var(--muted); margin-top: 3px; }
+  .chat-reply { display: flex; gap: 8px; }
+  .chat-reply input { flex: 1; padding: 10px 12px; border: 1px solid var(--line); border-radius: 999px; font: inherit; font-size: 14px; background: var(--surface); color: var(--ink); }
+  .chat-back { background: none; border: none; color: var(--honey-deep); font: inherit; font-weight: 700; cursor: pointer; padding: 4px 0; }
 </style>
 </head>
 <body>
@@ -267,6 +288,24 @@
         <div class="kpi green"><div class="num" id="bookClicks">&ndash;</div><div class="lbl">Book button clicks</div><div class="sub">in the selected period</div></div>
         <div class="kpi"><div class="num" id="bookViews">&ndash;</div><div class="lbl">Visits to the booking page</div><div class="sub">/book page views</div></div>
         <div class="kpi sage"><div class="num" id="bookRate">&ndash;</div><div class="lbl">Book clicks per 100 people</div><div class="sub">book clicks &divide; real visitors</div></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Messages<span class="chat-presence away" id="chatPresence">You are away</span></h2>
+      <p class="hint">Chat with visitors on your site in real time. While this dashboard is open you appear online and visitors can chat live. When it is closed, visitors leave a message instead, and you can reply here or by email.</p>
+      <div id="chatListWrap">
+        <ul class="chat-list" id="chatList"><li><span class="muted">Loading&hellip;</span></li></ul>
+      </div>
+      <div class="chat-thread" id="chatThread">
+        <button class="chat-back" type="button" onclick="closeChatThread()">&larr; All messages</button>
+        <div id="chatThreadTitle" style="font-weight:700;margin:4px 0 0;"></div>
+        <div id="chatThreadEmail" style="font-size:13px;color:var(--muted);"></div>
+        <div class="chat-msgs" id="chatMessages"></div>
+        <div class="chat-reply">
+          <input id="chatReplyInput" type="text" placeholder="Type your reply&hellip;" autocomplete="off" />
+          <button class="sound-btn" type="button" onclick="sendChatReply()">Send</button>
+        </div>
       </div>
     </div>
 
@@ -679,6 +718,10 @@ async function verifyCode() {
       show("dash", true);
       loadLive();
       timer = setInterval(loadLive, 30000);
+      sendPresence();
+      setInterval(sendPresence, 30000);
+      loadChats();
+      chatTimer = setInterval(loadChats, 5000);
     } else if (j.error === "locked") {
       err.textContent = "Too many wrong tries. Wait " + Math.ceil((j.retry_after || 900) / 60) + " minutes, then try again — or ask Keita for a new code.";
     } else if (typeof j.attempts_left === "number") {
@@ -984,6 +1027,121 @@ async function loadLive() {
   }
 }
 
+/* ---------- Live chat with visitors ---------- */
+var chatTimer = null;
+var openChatId = null;
+var prevChatUnread = 0;
+var chatFirstLoad = true;
+
+function chatAuthQS() {
+  return "device_id=" + encodeURIComponent(deviceId) + "&code=" + encodeURIComponent(code);
+}
+
+async function sendPresence() {
+  /* Heartbeat so the site knows Yeukai is online for live chat. The
+     server forgets it 2 minutes after the last beat (tab closed). */
+  try {
+    await fetch(API + "/chat/presence", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ device_id: deviceId, code: code })
+    });
+  } catch (e) {}
+}
+
+async function loadChats() {
+  try {
+    var r = await fetch(API + "/chat/list?" + chatAuthQS());
+    var j = await r.json();
+    if (!j.ok) return;
+    var pres = document.getElementById("chatPresence");
+    if (pres) {
+      pres.textContent = j.online ? "You are online" : "You are away";
+      pres.classList.toggle("away", !j.online);
+    }
+    var totalUnread = 0;
+    (j.conversations || []).forEach(function (c) { totalUnread += c.unread || 0; });
+    if (!chatFirstLoad && totalUnread > prevChatUnread) {
+      playChime();
+      var newest = (j.conversations || []).filter(function (c) { return c.unread > 0; })[0];
+      if (newest) showToast("New chat message", (newest.last_text || "").slice(0, 80));
+    }
+    chatFirstLoad = false;
+    prevChatUnread = totalUnread;
+    renderChatList(j.conversations || []);
+    if (openChatId) openChatThread(openChatId, true);
+  } catch (e) {}
+}
+
+function chatLabel(c) {
+  if (c.name) return c.name;
+  if (c.email) return c.email;
+  return "Website visitor";
+}
+
+function renderChatList(convs) {
+  var el = document.getElementById("chatList");
+  if (!el) return;
+  if (!convs.length) {
+    el.innerHTML = "<li><span class='muted'>No messages yet. When a visitor chats, it will appear here.</span></li>";
+    return;
+  }
+  el.innerHTML = convs.map(function (c) {
+    var badge = c.unread > 0 ? "<span class='chat-unread'>" + c.unread + "</span>" : "";
+    return "<li onclick=\"openChatThread('" + esc(c.id) + "')\"><span><span class='cname'>" + esc(chatLabel(c)) + "</span>" + badge
+      + "<span class='cprev'>" + esc((c.last_from === "yeukai" ? "You: " : "") + (c.last_text || "")) + "</span></span>"
+      + "<span class='ctime'>" + fmtTime(c.last_ts) + "</span></li>";
+  }).join("");
+}
+
+async function openChatThread(id, quiet) {
+  openChatId = id;
+  document.getElementById("chatListWrap").style.display = "none";
+  document.getElementById("chatThread").classList.add("open");
+  try {
+    var r = await fetch(API + "/chat/thread?conversation_id=" + encodeURIComponent(id) + "&" + chatAuthQS());
+    var j = await r.json();
+    if (!j.ok || !j.conversation) return;
+    var c = j.conversation;
+    document.getElementById("chatThreadTitle").textContent = chatLabel(c);
+    document.getElementById("chatThreadEmail").textContent = c.email ? ("Email: " + c.email + " — reply here, or by email if they have left.") : "";
+    var box = document.getElementById("chatMessages");
+    box.innerHTML = c.messages.length ? c.messages.map(function (m) {
+      return "<div class='chat-msg " + (m.from === "yeukai" ? "yeukai" : "visitor") + "'>" + esc(m.text) + "<span class='cwhen'>" + (m.from === "yeukai" ? "You" : "Visitor") + " · " + fmtTime(m.ts) + "</span></div>";
+    }).join("") : "<p class='muted'>No messages yet.</p>";
+    box.scrollTop = box.scrollHeight;
+    if (!quiet) {
+      await fetch(API + "/chat/read", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ device_id: deviceId, code: code, conversation_id: id }) });
+    }
+  } catch (e) {}
+}
+
+function closeChatThread() {
+  openChatId = null;
+  document.getElementById("chatThread").classList.remove("open");
+  document.getElementById("chatListWrap").style.display = "";
+  loadChats();
+}
+
+async function sendChatReply() {
+  var input = document.getElementById("chatReplyInput");
+  var text = input.value.trim();
+  if (!text || !openChatId) return;
+  input.value = "";
+  try {
+    await fetch(API + "/chat/reply", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ device_id: deviceId, code: code, conversation_id: openChatId, text: text })
+    });
+    openChatThread(openChatId, true);
+  } catch (e) {}
+}
+
+document.getElementById("chatReplyInput").addEventListener("keydown", function (e) {
+  if (e.key === "Enter") { e.preventDefault(); sendChatReply(); }
+});
+
 /* On load: if this device already has a code, go straight to the dashboard. */
 updateSoundBtn();
 initPush();
@@ -992,6 +1150,10 @@ if (code) {
   show("dash", true);
   loadLive();
   timer = setInterval(loadLive, 30000);
+  sendPresence();
+  setInterval(sendPresence, 30000);
+  loadChats();
+  chatTimer = setInterval(loadChats, 5000);
 } else {
   setConn(false);
 }
