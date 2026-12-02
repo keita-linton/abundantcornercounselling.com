@@ -33,6 +33,10 @@
   .brand p { margin: 8px 0 0; color: var(--muted); font-size: 15px; }
   .live-pill { display: inline-flex; align-items: center; gap: 9px; background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 9px 15px; box-shadow: var(--shadow); font-weight: 700; font-size: 14px; color: var(--ink-soft); }
   .live-pill .txt small { display: block; font-weight: 600; color: var(--muted); font-size: 11.5px; line-height: 1.2; }
+  .sound-col { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
+  .sound-btn { width: auto; padding: 10px 16px; font-size: 14px; background: #fff; color: var(--sage-deep); border: 1.5px solid var(--sage-deep); }
+  .sound-btn.on { background: var(--sage-deep); color: #fff; }
+  .sound-note { font-size: 12.5px; color: var(--muted); max-width: 240px; text-align: right; }
 
   /* Pulsing green dot — the connection beam */
   .pulse-dot { position: relative; width: 12px; height: 12px; border-radius: 50%; background: var(--green); flex: none; }
@@ -187,6 +191,10 @@
         <span class="pulse-dot" id="pulseDot"></span>
         <span class="txt"><span id="liveState">Live</span><small id="liveSub">connected &middot; updating every 30s</small></span>
       </div>
+      <div class="sound-col">
+        <button class="sound-btn" id="soundBtn" onclick="toggleSound()">Sound: Off &mdash; tap to enable</button>
+        <span class="sound-note" id="soundNote">Browsers block sound until you tap the page once.</span>
+      </div>
     </header>
 
     <div class="range-row" id="rangeRow">
@@ -320,6 +328,65 @@ function prettyWhere(tz) {
   return city.charAt(0).toUpperCase() + city.slice(1);
 }
 
+/* ---------- Sound alert for new visitors ---------- */
+/* Browsers block ALL sound until the visitor interacts with the page, so
+   sound stays off until Yeukai taps the Sound button once. Her choice is
+   remembered on the device. The chime is synthesized (no audio file) and
+   plays at most once per 30-second check, however many visitors arrive
+   at once — and only for real people, never bots, and never for visitors
+   who were already on the site when the page loaded. */
+var soundEnabled = false;
+try { soundEnabled = localStorage.getItem("ac_sound") === "on"; } catch (e) {}
+var audioCtx = null;
+function ensureAudio() {
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+  } catch (e) { audioCtx = null; }
+  return audioCtx;
+}
+function playChime() {
+  if (!soundEnabled) return;
+  var ctx = ensureAudio();
+  if (!ctx) return;
+  try {
+    var now = ctx.currentTime;
+    [[880, 0], [1318.5, 0.16]].forEach(function (n) {
+      var o = ctx.createOscillator();
+      var g = ctx.createGain();
+      o.type = "sine";
+      o.frequency.value = n[0];
+      g.gain.setValueAtTime(0, now + n[1]);
+      g.gain.linearRampToValueAtTime(0.35, now + n[1] + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.001, now + n[1] + 0.6);
+      o.connect(g); g.connect(ctx.destination);
+      o.start(now + n[1]); o.stop(now + n[1] + 0.65);
+    });
+  } catch (e) {}
+}
+function updateSoundBtn() {
+  var b = document.getElementById("soundBtn");
+  var n = document.getElementById("soundNote");
+  if (!b) return;
+  if (soundEnabled) {
+    b.textContent = "Sound: On — tap to mute";
+    b.classList.add("on");
+    if (n) n.textContent = "You will hear a chime when a new visitor arrives.";
+  } else {
+    b.textContent = "Sound: Off — tap to enable";
+    b.classList.remove("on");
+    if (n) n.textContent = "Browsers block sound until you tap the page once.";
+  }
+}
+function toggleSound() {
+  soundEnabled = !soundEnabled;
+  try { localStorage.setItem("ac_sound", soundEnabled ? "on" : "off"); } catch (e) {}
+  if (soundEnabled) { ensureAudio(); playChime(); }
+  updateSoundBtn();
+}
+/* If sound was left on, a tap anywhere wakes the audio up again. */
+document.addEventListener("pointerdown", function () { if (soundEnabled) ensureAudio(); });
+
 /* ---------- Live visitor toast (the "ping") ---------- */
 var prevOnlineKeys = null;
 function onlineKey(e) { var loc = (typeof e.lat === "number" && typeof e.lon === "number") ? (e.lat.toFixed(1) + "," + e.lon.toFixed(1)) : (e.where || ""); return (e.page || "/") + "|" + (e.device || "") + "|" + loc; }
@@ -336,11 +403,15 @@ function pingNewVisitors(online) {
   var human = online.filter(function (e) { return e.kind !== "bot"; });
   var curKeys = human.map(onlineKey);
   if (prevOnlineKeys) {
+    var newFound = false;
     human.forEach(function (e) {
       if (prevOnlineKeys.indexOf(onlineKey(e)) === -1) {
+        newFound = true;
         showToast("New visitor — " + placeLabel(e), prettyPage(e.page || "/") + " · just now");
       }
     });
+    /* One chime per check, however many visitors arrived at once. */
+    if (newFound) playChime();
   }
   prevOnlineKeys = curKeys;
 }
@@ -794,6 +865,7 @@ async function loadLive() {
 }
 
 /* On load: if this device already has a code, go straight to the dashboard. */
+updateSoundBtn();
 if (code) {
   show("lock", false);
   show("dash", true);
