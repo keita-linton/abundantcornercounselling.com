@@ -805,9 +805,9 @@ def live(req: Request):
 # visitor chose to leave are kept. Each conversation also carries the
 # visitor's city (same IP lookup the traffic beacon uses; the IP itself
 # is never stored) and a short random ref number, so the dashboard can
-# name the thread by city, e.g. "Toronto #4821" — and later group threads
-# by that stored city. Newest 100 conversations, 200 messages each.
-# Polling only — no WebSockets.
+# name the thread by city, e.g. "Toronto Visitor 4821" — and later group
+# threads by that stored city. Newest 100 conversations, 200 messages
+# each. Polling only — no WebSockets.
 CHATS = DATA / "chats.json"
 MAX_CONVERSATIONS = 100
 MAX_CHAT_MESSAGES = 200
@@ -864,13 +864,183 @@ def _chat_push(text: str):
 
 def _new_chat_ref(convs: dict) -> int:
     """Short random ID for a conversation (e.g. 4821), unique across
-    stored conversations. Paired with the city, it names the thread."""
+    stored conversations. Paired with the city, it names the thread
+    (e.g. "Toronto Visitor 4821")."""
     used = {c.get("ref") for c in convs.values()}
     for _ in range(50):
         ref = secrets.randbelow(9000) + 1000
         if ref not in used:
             return ref
     return secrets.randbelow(900000) + 100000  # vanishingly unlikely fallback
+
+
+# --- Automatic replies (website only, no invented answers) ------------------
+# When Yeukai is offline, the collector answers a visitor's message itself,
+# using ONLY facts that are actually on the website. Every answer below is
+# copied from the site's own FAQ and pages (fees, booking, EMDR, crisis
+# resources, speaking), so nothing here can drift into invention. Questions
+# the site does not cover get the fallback instead: no answer is guessed.
+# Deliberately NOT covered, because the site does not state them (practice
+# hours are not on the site) or contradicts itself about them (English vs
+# French): hours, evenings/weekends, and languages.
+# Matching is keyword based and conservative: a message that matches no
+# intent gets the fallback, never a best guess. An in-scope question gets
+# its answer every time it is asked; the fallback is sent at most once per
+# offline stretch (until Yeukai replies), so it never repeats.
+# Auto messages carry from "auto" (never "yeukai"), so the dashboard and
+# the site widget can label them "Automatic reply" and Yeukai can tell at
+# a glance what she said herself and what the site answered.
+_AUTO_FALLBACK = (
+    "This is an automatic reply. I do not have an answer for that from the "
+    "website, so I will not guess. Please call 780-306-1676, or leave your "
+    "message here and Yeukai will reply within one business day. If you are "
+    "in crisis, call or text 988 in Canada, or call 911 in an emergency."
+)
+_AUTO_INTENTS = [
+    # (name, triggers, answer) — checked in order; the first match wins.
+    # Crisis first, so a message that mentions both a crisis and anything
+    # else always gets the crisis answer.
+    ("crisis",
+     ["suicide", "kill myself", "kill my self", "hurt myself", "harm myself",
+      "harming myself", "hurting myself", "end my life", "want to die",
+      "do not want to live", "dont want to live", "self harm", "self-harm",
+      "crisis", "emergency"],
+     "This is an automatic reply. I am sorry you are going through this. "
+     "Abundant Corner is not a crisis service. If you are in crisis, please "
+     "call or text 988 in Canada right now, or call 911 in an emergency. "
+     "You do not have to give your name. Yeukai will also see your message."),
+    ("cancel",
+     ["cancel", "reschedule", "missed my", "miss my", "change my appointment",
+      "move my appointment"],
+     "This is an automatic reply. Please give at least 12 hours notice to "
+     "cancel or reschedule. Your first late cancellation or missed "
+     "appointment is not charged. After that, the full session fee applies."),
+    ("price",
+     ["how much", "cost", "price", "fee", "fees", "charge", "affordable",
+      "afford", "promo", "promotion", "discount", "$50", "$120", "$180",
+      "$260", "what does it cost"],
+     "This is an automatic reply. The 15 minute consultation is free. "
+     "Individual therapy is $120 for 50 minutes, family therapy is $180 for "
+     "75 minutes, and EMDR is $260 for 90 minutes. There is also a limited "
+     "promotion at $50 per session, locked in for ongoing individual therapy "
+     "only while spots last. It does not apply to family or EMDR sessions. "
+     "Mention the promotion when you book if you would like one."),
+    ("session_length",
+     ["how long", "long is a session", "long are sessions", "duration",
+      "how many minutes", "minutes long"],
+     "This is an automatic reply. The free consultation is 15 minutes. "
+     "Individual therapy is 50 minutes, family therapy is 75 minutes, and "
+     "EMDR is 90 minutes."),
+    ("book",
+     ["book", "booking", "appointment", "schedule", "consultation", "sign up",
+      "how do i start", "get started", "start therapy", "make an appointment"],
+     "This is an automatic reply. You can book a free 15 minute consultation "
+     "through JaneApp, which opens on the booking page. Same day consultation "
+     "bookings are available, and Yeukai replies within one business day. "
+     "You do not need a referral from a doctor or anyone else."),
+    ("pay",
+     ["pay", "payment", "insurance", "receipt", "billing", "e-transfer",
+      "etransfer", "credit card", "direct billing", "claim"],
+     "This is an automatic reply. Payment is due at session time, by credit "
+     "card or e-transfer through Jane. There is no direct billing. You "
+     "receive a receipt after every paid session, which you can use for "
+     "insurance benefits."),
+    ("emdr",
+     ["emdr"],
+     "This is an automatic reply. EMDR is a well established, evidence based "
+     "approach for trauma and PTSD. It can be done by secure video, with eye "
+     "movements or taps guided on screen. You do not have to retell every "
+     "detail of what happened. How many sessions you need varies. A single "
+     "event trauma may need fewer sessions, and longer standing trauma "
+     "usually needs more."),
+    ("online",
+     ["online", "virtual", "video", "in person", "in-person", "office",
+      "location", "where are you", "do you have an office",
+      "how does it work", "how do sessions work"],
+     "This is an automatic reply. All sessions are virtual, by secure video, "
+     "across Canada. There is no in person office. You join from a private "
+     "place, using a device with a camera and microphone."),
+    ("services",
+     ["services", "what do you offer", "what do you do", "help with",
+      "anxiety", "depression", "grief", "burnout", "trauma", "ptsd",
+      "self esteem", "self-esteem", "teen", "teenager", "family therapy"],
+     "This is an automatic reply. Abundant Corner offers individual therapy, "
+     "teen and family therapy, and EMDR, for anxiety, depression, grief, "
+     "burnout, trauma and PTSD, and self esteem. If you are not sure what "
+     "kind of therapy you need, the free 15 minute consultation is a good "
+     "place to start."),
+    ("referral",
+     ["referral", "referal", "diagnosis", "diagnosed", "need a doctor"],
+     "This is an automatic reply. You do not need a diagnosis or a referral "
+     "from a doctor or anyone else to book a consultation or a session."),
+    ("credentials",
+     ["qualified", "credentials", "registered", "license", "licence", "crpo",
+      "psychologist", "qualifications", "degree", "training"],
+     "This is an automatic reply. Yeukai is a Registered Psychotherapist "
+     "(Qualifying) with the College of Registered Psychotherapists of "
+     "Ontario, registration 18718, and practises under clinical supervision. "
+     "She is also a Canadian Certified Counsellor, and holds a Master of "
+     "Arts in Counselling Psychology. She is not a psychologist, which is a "
+     "different title."),
+    ("contact",
+     ["phone", "call you", "call yeukai", "email", "number", "reach you",
+      "contact", "how can i reach"],
+     "This is an automatic reply. You can call 780-306-1676 or email "
+     "info@abundantcornercounselling.com."),
+    ("speaking",
+     ["speaking", "speaker", "workshop", "keynote", "presentation",
+      "corporate", "give a talk", "talk for", "speak at", "speak for",
+      "speaking engagement"],
+     "This is an automatic reply. Yeukai speaks for workplaces and community "
+     "groups. Her signature talks are Move From Survival to Thriving, Grief "
+     "Has No Off Switch, and Mental Health and Faith. Formats include "
+     "workshops of 60 to 90 minutes, half day workshops of 3 to 4 hours, and "
+     "keynotes of 45 to 60 minutes. Fees are on request. Email "
+     "info@abundantcornercounselling.com to ask about a talk."),
+]
+_AUTO_PATTERNS = [
+    (name, [re.compile(r"(?<!\w)" + re.escape(t) + r"(?!\w)") for t in triggers], answer)
+    for name, triggers, answer in _AUTO_INTENTS
+]
+
+
+def _auto_reply_for(text: str) -> tuple[str, str] | None:
+    """Match a visitor message against the website-only answers.
+    Returns (answer, kind) or None when nothing on the site covers it.
+    Matching is whole-word, case-insensitive, so 'book' never fires on
+    'facebook' and 'talk' never fires on 'I want to talk'."""
+    msg = re.sub(r"\s+", " ", (text or "").lower()).strip()
+    if not msg:
+        return None
+    for name, patterns, answer in _AUTO_PATTERNS:
+        if any(p.search(msg) for p in patterns):
+            return (answer, "answer")
+    return None
+
+
+def _maybe_auto_reply(conv: dict, text: str) -> bool:
+    """Append an automatic reply to a conversation, only while Yeukai is
+    offline (no dashboard heartbeat in the presence window). While she is
+    online she answers herself, so nothing is appended. The visitor's own
+    message already notified her (push + unread), so the auto-reply itself
+    sends no push and adds no unread. Returns True when one was appended."""
+    if time.time() - _PRESENCE_TS < _PRESENCE_WINDOW:
+        return False
+    found = _auto_reply_for(text)
+    if found:
+        answer, kind = found
+    else:
+        # Fallback, at most once per offline stretch: skip it when the
+        # latest auto message since Yeukai's last reply already was one.
+        for m in reversed(conv.get("messages", [])):
+            if m.get("from") == "yeukai":
+                break
+            if m.get("from") == "auto" and m.get("kind") == "fallback":
+                return False
+        answer, kind = _AUTO_FALLBACK, "fallback"
+    conv["messages"].append(
+        {"ts": time.time(), "from": "auto", "text": answer, "kind": kind})
+    return True
 
 
 @app.post("/chat/send")
@@ -912,6 +1082,10 @@ async def chat_send(req: Request):
     if body.get("email"):
         conv["email"] = str(body.get("email"))[:200]
     conv["messages"].append({"ts": now, "from": "visitor", "text": text})
+    # Automatic reply, website only: fires only while Yeukai is offline, so
+    # a visitor messaging when she is away still gets an answer from the
+    # site's own content instead of silence. Never while she is online.
+    _maybe_auto_reply(conv, text)
     conv["messages"] = conv["messages"][-MAX_CHAT_MESSAGES:]
     conv["last_ts"] = now
     conv["unread"] = conv.get("unread", 0) + 1
