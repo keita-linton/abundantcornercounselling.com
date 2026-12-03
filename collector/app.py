@@ -938,8 +938,7 @@ _AUTO_INTENTS = [
       "session cost", "$50", "$120", "$180", "$260", "what does it cost"],
      "This is an automatic reply. Individual therapy is $120 for 50 "
      "minutes. Family therapy is $180 for 75 minutes. EMDR is $260 for 90 "
-     "minutes. The first 15-minute consultation is free. A $50 promotion "
-     "is available for ongoing individual therapy while spots last."),
+     "minutes. The first 15-minute consultation is free."),
     ("session_length",
      ["how long", "long is a session", "long are sessions", "duration",
       "how many minutes", "minutes long"],
@@ -951,14 +950,15 @@ _AUTO_INTENTS = [
       "how do i start", "get started", "start therapy", "make an appointment",
       "available", "availability", "same day", "openings", "when can i"],
      "This is an automatic reply. You can book a free 15-minute "
-     "consultation through JaneApp on the booking page. Same-day "
-     "consultations are available. You do not need a referral."),
+     "consultation through JaneApp on the booking page. You do not need a "
+     "referral."),
     ("pay",
      ["pay", "payment", "insurance", "receipt", "billing", "e-transfer",
       "etransfer", "credit card", "direct billing", "claim"],
      "This is an automatic reply. Payment is due at session time, by credit "
-     "card or e-transfer through Jane. There is no direct billing. You "
-     "receive a receipt after every paid session."),
+     "card or e-transfer through Jane. Direct billing is available: we bill "
+     "your insurance provider directly. You receive a receipt after every "
+     "paid session."),
     ("emdr",
      ["emdr"],
      "This is an automatic reply. EMDR is an evidence-based approach for "
