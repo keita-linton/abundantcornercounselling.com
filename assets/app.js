@@ -452,7 +452,7 @@
     + '<label for="acChatEmail">Your email</label><input id="acChatEmail" name="email" type="email" autocomplete="email" />'
     + '</div>'
     + '<label for="acChatMsg">Your message</label><textarea id="acChatMsg" name="message" required></textarea>'
-    + '<p class="acChatNote">Please don\u2019t share sensitive health details here \u2014 save those for your consultation.</p>'
+    + '<p class="acChatNote">Please don\u2019t share sensitive health details here. Save those for your consultation.</p>'
     + '<button class="acChatSend" type="submit" id="acChatSendBtn">Send message</button>'
     + '<p class="acChatInfo" id="acChatInfo" role="status"></p>'
     + '</form></div>';
@@ -484,7 +484,7 @@
     line.classList.toggle("on", isOnline);
     line.classList.toggle("off", !isOnline);
     if (isOnline) {
-      txt.textContent = "Yeukai is online — chat live now.";
+      txt.textContent = "Yeukai is online and ready to chat.";
       away.style.display = "none";
       sendBtn.textContent = "Send message";
     } else {
@@ -569,7 +569,7 @@
       if (!j.ok) { info.textContent = "That didn\u2019t send. Please email info@abundantcornercounselling.com instead."; return; }
       msgEl.value = "";
       info.textContent = awayMode
-        ? "Thanks — your message is with Yeukai. She will reply by email within one business day."
+        ? "Thanks. Your message is with Yeukai. She will reply by email within one business day."
         : "Sent. Yeukai will reply here shortly.";
       pollFull();
     }).catch(function () {
