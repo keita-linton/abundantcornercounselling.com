@@ -418,6 +418,7 @@
     + ".acChatMsg{max-width:88%;padding:8px 11px;border-radius:12px;margin:0 0 7px;font-size:.93rem;line-height:1.45;white-space:pre-wrap;word-wrap:break-word}"
     + ".acChatMsg.visitor{background:var(--surface-2,#f6efe1);border:1px solid var(--line,#e3d9c6)}"
     + ".acChatMsg.yeukai{background:var(--sage-soft,#e6ead9);margin-left:auto}"
+    + ".acChatMsg.auto{background:#fbf7ec;border:1px dashed var(--line,#e3d9c6)}"
     + ".acChatMsg .cwhen{display:block;font-size:11px;color:var(--muted,#7a6750);margin-top:3px}"
     + ".acChatBody label{display:block;font-size:.85rem;font-weight:700;margin:8px 0 3px}"
     + ".acChatBody input,.acChatBody textarea{width:100%;box-sizing:border-box;padding:9px 10px;border:1px solid var(--line,#e3d9c6);border-radius:8px;font:inherit;font-size:.95rem;background:var(--bg,#faf3e3);color:var(--ink,#2e2115)}"
@@ -468,8 +469,8 @@
     var box = document.getElementById("acChatMsgs");
     if (!box) return;
     box.innerHTML = msgs.map(function (m) {
-      return "<div class='acChatMsg " + (m.from === "yeukai" ? "yeukai" : "visitor") + "'>" + esc(m.text)
-        + "<span class='cwhen'>" + (m.from === "yeukai" ? "Yeukai" : "You") + " · " + fmtTime(m.ts) + "</span></div>";
+      return "<div class='acChatMsg " + (m.from === "yeukai" ? "yeukai" : m.from === "auto" ? "auto" : "visitor") + "'>" + esc(m.text)
+        + "<span class='cwhen'>" + (m.from === "yeukai" ? "Yeukai" : m.from === "auto" ? "Automatic reply" : "You") + " · " + fmtTime(m.ts) + "</span></div>";
     }).join("");
     box.scrollTop = box.scrollHeight;
   }
@@ -507,8 +508,8 @@
           if (box && box.querySelectorAll(".acChatMsg").length === 0) { pollFull(); return; }
           (j.messages || []).forEach(function (m) {
             var d = document.createElement("div");
-            d.className = "acChatMsg " + (m.from === "yeukai" ? "yeukai" : "visitor");
-            d.innerHTML = esc(m.text) + "<span class='cwhen'>" + (m.from === "yeukai" ? "Yeukai" : "You") + " · " + fmtTime(m.ts) + "</span>";
+            d.className = "acChatMsg " + (m.from === "yeukai" ? "yeukai" : m.from === "auto" ? "auto" : "visitor");
+            d.innerHTML = esc(m.text) + "<span class='cwhen'>" + (m.from === "yeukai" ? "Yeukai" : m.from === "auto" ? "Automatic reply" : "You") + " · " + fmtTime(m.ts) + "</span>";
             box.appendChild(d);
           });
           if (box) box.scrollTop = box.scrollHeight;
