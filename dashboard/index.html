@@ -160,6 +160,10 @@
   .chat-presence { display: inline-block; font-size: 13px; font-weight: 700; padding: 4px 10px; border-radius: 999px; background: var(--sage-soft); color: var(--sage-deep); margin-left: 8px; vertical-align: middle; }
   .chat-presence.away { background: var(--honey-soft); color: var(--honey-deep); }
   .chat-list { list-style: none; margin: 0; padding: 0; }
+  /* The conversation list scrolls inside its own fixed-height area, so new
+     conversations never push the rest of the dashboard down the page.
+     Newest conversations stay at the top (the list is newest-first). */
+  #chatListWrap { height: 300px; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--line); border-radius: 12px; padding: 2px 6px; }
   .chat-list li { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 11px 8px; border-bottom: 1px solid var(--line); cursor: pointer; border-radius: 10px; }
   .chat-list li:last-child { border-bottom: none; }
   .chat-list li:hover { background: var(--surface-2); }
@@ -176,6 +180,7 @@
   .chat-msg { max-width: 85%; padding: 8px 12px; border-radius: 12px; margin: 0 0 8px; font-size: 14px; line-height: 1.45; white-space: pre-wrap; word-wrap: break-word; }
   .chat-msg.visitor { background: var(--surface); border: 1px solid var(--line); }
   .chat-msg.yeukai { background: var(--sage-soft); margin-left: auto; }
+  .chat-msg.auto { background: var(--surface); border: 1px dashed var(--line); }
   .chat-msg .cwhen { display: block; font-size: 11px; color: var(--muted); margin-top: 3px; }
   .chat-reply { display: flex; gap: 8px; }
   .chat-reply input { flex: 1; padding: 10px 12px; border: 1px solid var(--line); border-radius: 999px; font: inherit; font-size: 14px; background: var(--surface); color: var(--ink); }
@@ -244,6 +249,24 @@
     </div>
 
     <div class="card">
+      <h2>Messages<span class="chat-presence away" id="chatPresence">You are away</span></h2>
+      <p class="hint">Chat with visitors on your site in real time. While this dashboard is open you appear online and visitors can chat live. When it is closed, visitors leave a message instead, and you can reply here or by email. Tap a conversation to open it and reply. Tapping the New chat message notification opens that conversation too.</p>
+      <div id="chatListWrap">
+        <ul class="chat-list" id="chatList"><li><span class="muted">Loading&hellip;</span></li></ul>
+      </div>
+      <div class="chat-thread" id="chatThread">
+        <button class="chat-back" type="button" onclick="closeChatThread()">&larr; All messages</button>
+        <div id="chatThreadTitle" style="font-weight:700;margin:4px 0 0;"></div>
+        <div id="chatThreadEmail" style="font-size:13px;color:var(--muted);"></div>
+        <div class="chat-msgs" id="chatMessages"></div>
+        <div class="chat-reply">
+          <input id="chatReplyInput" type="text" placeholder="Type your reply&hellip;" autocomplete="off" />
+          <button class="sound-btn" type="button" onclick="sendChatReply()">Send</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
       <h2>Where your visitors are right now</h2>
       <p class="hint">Who is on your site right now, and the places visiting today. Pulsing dots are live right now; small dots are places that visited in the selected period.</p>
       <div class="split">
@@ -309,24 +332,6 @@
         <p class="hint">Which days people first arrive, in the selected period.</p>
         <table><thead><tr><th>Day</th><th>People</th></tr></thead><tbody id="dowBody"><tr><td colspan="2" class="muted">Loading&hellip;</td></tr></tbody></table>
         <p class="hint" id="dowPeak"></p>
-      </div>
-    </div>
-
-    <div class="card">
-      <h2>Messages<span class="chat-presence away" id="chatPresence">You are away</span></h2>
-      <p class="hint">Chat with visitors on your site in real time. While this dashboard is open you appear online and visitors can chat live. When it is closed, visitors leave a message instead, and you can reply here or by email. Tap a conversation to open it and reply. Tapping the New chat message notification opens that conversation too.</p>
-      <div id="chatListWrap">
-        <ul class="chat-list" id="chatList"><li><span class="muted">Loading&hellip;</span></li></ul>
-      </div>
-      <div class="chat-thread" id="chatThread">
-        <button class="chat-back" type="button" onclick="closeChatThread()">&larr; All messages</button>
-        <div id="chatThreadTitle" style="font-weight:700;margin:4px 0 0;"></div>
-        <div id="chatThreadEmail" style="font-size:13px;color:var(--muted);"></div>
-        <div class="chat-msgs" id="chatMessages"></div>
-        <div class="chat-reply">
-          <input id="chatReplyInput" type="text" placeholder="Type your reply&hellip;" autocomplete="off" />
-          <button class="sound-btn" type="button" onclick="sendChatReply()">Send</button>
-        </div>
       </div>
     </div>
 
@@ -1173,7 +1178,7 @@ function renderChatList(convs) {
       var badge = c.unread > 0 ? "<span class='chat-unread'>" + c.unread + "</span>" : "";
       var rowCls = c.unread > 0 ? " class='unread-row'" : "";
       return "<li" + rowCls + " onclick=\"openChatThread('" + esc(c.id) + "')\"><span><span class='cname'>" + esc(chatLabel(c)) + "</span>" + badge
-        + "<span class='cprev'>" + esc((c.last_from === "yeukai" ? "You: " : "") + (c.last_text || "")) + "</span></span>"
+        + "<span class='cprev'>" + esc((c.last_from === "yeukai" ? "You: " : c.last_from === "auto" ? "Automatic reply: " : "") + (c.last_text || "")) + "</span></span>"
         + "<span class='ctime'>" + fmtTime(c.last_ts) + "</span><span class='chev'>&rsaquo;</span></li>";
     }).join("");
   }
@@ -1199,7 +1204,7 @@ async function openChatThread(id, quiet) {
     document.getElementById("chatThreadEmail").textContent = sub.length ? sub.join(", ") : "No name or email left.";
     var box = document.getElementById("chatMessages");
     box.innerHTML = c.messages.length ? c.messages.map(function (m) {
-      return "<div class='chat-msg " + (m.from === "yeukai" ? "yeukai" : "visitor") + "'>" + esc(m.text) + "<span class='cwhen'>" + (m.from === "yeukai" ? "You" : "Visitor") + " · " + fmtTime(m.ts) + "</span></div>";
+      return "<div class='chat-msg " + (m.from === "yeukai" ? "yeukai" : m.from === "auto" ? "auto" : "visitor") + "'>" + esc(m.text) + "<span class='cwhen'>" + (m.from === "yeukai" ? "You" : m.from === "auto" ? "Automatic reply" : "Visitor") + " · " + fmtTime(m.ts) + "</span></div>";
     }).join("") : "<p class='muted'>No messages yet.</p>";
     box.scrollTop = box.scrollHeight;
     if (!quiet) {
