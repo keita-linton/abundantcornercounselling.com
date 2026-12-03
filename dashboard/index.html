@@ -1150,11 +1150,11 @@ async function loadChats() {
 }
 
 function chatLabel(c) {
-  /* Threads are named by the visitor's city plus a short number, so
-     Yeukai can tell them apart at a glance, e.g. "Toronto #4821". The
-     city is stored on the conversation itself, which is what future
-     grouping by city will use. */
-  if (c.city && c.ref) return c.city + " #" + c.ref;
+  /* Threads are named by the visitor's city, the word Visitor, and a
+     short number, e.g. "Toronto Visitor 4821", so Yeukai can tell them
+     apart at a glance. The city is stored on the conversation itself,
+     which is what future grouping by city will use. */
+  if (c.city && c.ref) return c.city + " Visitor " + c.ref;
   if (c.city) return c.city;
   if (c.name) return c.name;
   if (c.email) return c.email;
