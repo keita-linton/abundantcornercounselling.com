@@ -35,7 +35,7 @@
     "path": "/fees-and-faq",
     "title": "Therapy Fees: $120 Individual, $260 EMDR | Abundant Corner",
     "canonical": "https://abundantcornercounselling.com/fees-and-faq",
-    "desc": "Therapy costs: free 15-min consultation, individual $120/50 min, family $180/75 min, EMDR $260/90 min. $50/session promo. Receipts for benefits."
+    "desc": "Therapy costs: free 15-min consultation, individual $120/50 min, family $180/75 min, EMDR $260/90 min. Receipts for benefits."
   },
   "resources": {
     "path": "/resources",
@@ -53,7 +53,7 @@
     "path": "/book",
     "title": "Book a Free 15-Minute Consultation | Abundant Corner",
     "canonical": "https://abundantcornercounselling.com/book",
-    "desc": "Book a free 15-minute consultation for online therapy across Canada. Adults, teens 12+ and families. Same-day bookings."
+    "desc": "Book a free 15-minute consultation for online therapy across Canada. Adults, teens 12+ and families."
   },
   "edmonton": {
     "path": "/edmonton-therapy",
