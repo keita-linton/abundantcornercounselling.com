@@ -32,6 +32,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -415,6 +416,16 @@ def _visitor_key(ev: dict):
     return (ev.get("page"), ev.get("device"), ev.get("where"))
 
 
+def _norm_page(p):
+    # "/book" and "/book/" are the same page — a direct load gives the
+    # trailing slash, SPA navigation does not. Without this, "Most
+    # visited pages" showed Book (and Individual therapy) twice.
+    p = p or "/"
+    if p != "/":
+        p = p.rstrip("/") or "/"
+    return p
+
+
 def _visitor_id(ev: dict):
     """One person, not one event: same as _visitor_key but WITHOUT the
     page, so a visitor moving between pages counts once. The browser
@@ -679,8 +690,9 @@ def live(req: Request):
         online_now.append(e)
     by_page, by_source, by_where, by_device = {}, {}, {}, {}
     by_city = {}
+    city_pts = {}
     for e in agg_events:
-        by_page[e.get("page", "/")] = by_page.get(e.get("page", "/"), 0) + 1
+        by_page[_norm_page(e.get("page"))] = by_page.get(_norm_page(e.get("page")), 0) + 1
         by_source[e.get("source", "direct")] = by_source.get(e.get("source", "direct"), 0) + 1
         if e.get("where"):
             by_where[e["where"]] = by_where.get(e["where"], 0) + 1
@@ -691,6 +703,12 @@ def live(req: Request):
             by_city[ck] = by_city.get(ck, 0) + 1
         elif e.get("where"):
             by_city[e["where"]] = by_city.get(e["where"], 0) + 1
+        # One mappable point per city, so the dashboard map can show the
+        # places that visited in this period, not just the live ones.
+        if (e.get("city") or e.get("where")) and isinstance(e.get("lat"), (int, float)) and isinstance(e.get("lon"), (int, float)):
+            ck2 = (e["city"] + (", " + e["country"] if e.get("country") else "")) if e.get("city") else e["where"]
+            if ck2 not in city_pts:
+                city_pts[ck2] = {"city": ck2, "lat": e["lat"], "lon": e["lon"]}
     bots = [e for e in agg_events if e.get("kind") == "bot"]
     # Unique people, not raw events: one tab left open heartbeats every
     # 30 s, so the event count is not a visitor count. Bots excluded from
@@ -702,10 +720,35 @@ def live(req: Request):
     for e in real_visits:
         dev_sets.setdefault(e.get("device", "desktop"), set()).add(_visitor_id(e))
     by_device_visitors = {d: len(s) for d, s in dev_sets.items()}
+    # When people visit: each real visitor counted ONCE, at the time
+    # they first arrived in this window. A heartbeat every 30 s would
+    # otherwise let one long-open tab dominate the hour chart. Hours
+    # and weekdays are in the practice's local time — Saskatchewan is
+    # UTC-6 year-round (no daylight saving), so the fixed offset is
+    # exact even if the container has no tz database.
+    def _local_parts(ts):
+        try:
+            from zoneinfo import ZoneInfo
+            dt = datetime.fromtimestamp(ts, tz=ZoneInfo("America/Regina"))
+        except Exception:
+            dt = datetime.fromtimestamp(ts - 6 * 3600, tz=timezone.utc)
+        return dt.hour, dt.weekday()  # weekday: Mon=0 .. Sun=6
+    first_seen = {}
+    for e in real_visits:
+        k = _visitor_id(e)
+        ts = e.get("ts", 0)
+        if k not in first_seen or ts < first_seen[k]:
+            first_seen[k] = ts
+    by_hour = [0] * 24
+    by_dow = [0] * 7
+    for ts in first_seen.values():
+        hr, wd = _local_parts(ts)
+        by_hour[hr] += 1
+        by_dow[wd] += 1
     # Booking funnel over the same window: Book-button clicks (kind=book)
     # plus views of the /book page itself.
     book_clicks = len(book_events)
-    book_page_views = sum(1 for e in agg_events if e.get("page") == "/book")
+    book_page_views = sum(1 for e in agg_events if _norm_page(e.get("page")) == "/book")
     # Chart buckets, computed server-side so long ranges are not capped
     # by the 100-event feed: hourly for 24h, daily otherwise.
     if range_name == "24h":
@@ -736,10 +779,13 @@ def live(req: Request):
         "visitors": visitors,
         "visitors_all": visitors_all,
         "by_device_visitors": by_device_visitors,
+        "by_hour": by_hour,
+        "by_dow": by_dow,
         "by_page": by_page,
         "by_source": by_source,
         "by_where": by_where,
         "by_city": by_city,
+        "city_points": list(city_pts.values())[:50],
         "by_device": by_device,
         "bots_24h": len(bots),
         "bots_total": len(bots),
@@ -756,8 +802,12 @@ def live(req: Request):
 # Conversations live in /data/chats.json, keyed by a random visitor id the
 # site generates (localStorage) — no accounts, no IPs stored. Only the
 # message text, a timestamp, and (for away messages) the name/email the
-# visitor chose to leave are kept. Newest 100 conversations, 200 messages
-# each. Polling only — no WebSockets.
+# visitor chose to leave are kept. Each conversation also carries the
+# visitor's city (same IP lookup the traffic beacon uses; the IP itself
+# is never stored) and a short random ref number, so the dashboard can
+# name the thread by city, e.g. "Toronto #4821" — and later group threads
+# by that stored city. Newest 100 conversations, 200 messages each.
+# Polling only — no WebSockets.
 CHATS = DATA / "chats.json"
 MAX_CONVERSATIONS = 100
 MAX_CHAT_MESSAGES = 200
@@ -812,6 +862,17 @@ def _chat_push(text: str):
     ).start()
 
 
+def _new_chat_ref(convs: dict) -> int:
+    """Short random ID for a conversation (e.g. 4821), unique across
+    stored conversations. Paired with the city, it names the thread."""
+    used = {c.get("ref") for c in convs.values()}
+    for _ in range(50):
+        ref = secrets.randbelow(9000) + 1000
+        if ref not in used:
+            return ref
+    return secrets.randbelow(900000) + 100000  # vanishingly unlikely fallback
+
+
 @app.post("/chat/send")
 async def chat_send(req: Request):
     """Visitor sends a message (live chat or away message). Body:
@@ -833,8 +894,19 @@ async def chat_send(req: Request):
     conv = convs.get(visitor_id)
     if not conv:
         conv = {"id": visitor_id, "created": now, "last_ts": now,
-                "name": "", "email": "", "messages": [], "unread": 0}
+                "name": "", "email": "", "city": "", "country": "", "ref": 0,
+                "messages": [], "unread": 0}
         convs[visitor_id] = conv
+    if not conv.get("ref"):
+        conv["ref"] = _new_chat_ref(convs)
+    if not conv.get("city"):
+        # Same city lookup the traffic beacon uses: the visitor's IP is
+        # geolocated once (never stored) and only the city is kept, so
+        # the thread can be named by where the visitor is from.
+        geo = _geo_lookup(_client_ip(req))
+        if geo and geo.get("city"):
+            conv["city"] = geo["city"]
+            conv["country"] = geo.get("country", "")
     if body.get("name"):
         conv["name"] = str(body.get("name"))[:100]
     if body.get("email"):
@@ -885,13 +957,21 @@ async def chat_list(req: Request):
         return {"ok": False, "error": "unauthorized"}
     convs = _read_chats()["conversations"]
     out = []
+    changed = False
     for c in sorted(convs.values(), key=lambda c: c.get("last_ts", 0), reverse=True):
+        if not c.get("ref"):
+            # Backfill for conversations created before refs existed.
+            c["ref"] = _new_chat_ref(convs)
+            changed = True
         msgs = c.get("messages", [])
         out.append({"id": c["id"], "name": c.get("name", ""), "email": c.get("email", ""),
+                    "city": c.get("city", ""), "country": c.get("country", ""), "ref": c.get("ref", 0),
                     "last_text": msgs[-1]["text"] if msgs else "",
                     "last_from": msgs[-1]["from"] if msgs else "",
                     "last_ts": c.get("last_ts", 0),
                     "unread": c.get("unread", 0), "count": len(msgs)})
+    if changed:
+        _write_chats({"conversations": convs})
     return {"ok": True, "conversations": out,
             "online": time.time() - _PRESENCE_TS < _PRESENCE_WINDOW}
 
@@ -907,6 +987,7 @@ async def chat_thread(req: Request):
         return {"ok": False, "error": "not found"}
     return {"ok": True, "conversation": {
         "id": conv["id"], "name": conv.get("name", ""), "email": conv.get("email", ""),
+        "city": conv.get("city", ""), "country": conv.get("country", ""), "ref": conv.get("ref", 0),
         "created": conv.get("created", 0), "messages": conv.get("messages", [])[-MAX_CHAT_MESSAGES:]}}
 
 
