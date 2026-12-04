@@ -85,6 +85,68 @@ app = FastAPI(
     redoc_url=None,     # listed every endpoint publicly; the private
     openapi_url=None,   # endpoints are auth-checked but the list itself
 )                       # must not be public. No docs, no schema endpoint.
+
+# ---- Limits on what strangers can send (2026-12-04): size per request, and requests per minute per address ----
+_BODY_MAX = 16 * 1024
+_PER_MIN = {"/request-access": 5, "/verify-code": 10, "/subscribe": 10, "/unsubscribe": 10, "/chat/send": 30, "/hit": 90, "/log": 600}
+_PER_MIN_OTHER = 240
+_hits: dict = {}                       # (address, path) -> times in the last minute. In memory only; addresses are never saved.
+
+
+def _too_many(ip: str, path: str) -> bool:
+    now = time.time()
+    if len(_hits) > 5000:              # never let the table itself grow without end
+        for k in [k for k, v in _hits.items() if not v or now - v[-1] > 60]:
+            _hits.pop(k, None)
+        if len(_hits) > 5000:
+            _hits.clear()
+    key = (ip, path if path in _PER_MIN else "*")
+    q = [t for t in _hits.get(key, []) if now - t < 60]
+    full = len(q) >= _PER_MIN.get(path, _PER_MIN_OTHER)
+    if not full:
+        q.append(now)
+    _hits[key] = q
+    return full
+
+
+class _Limits:
+    def __init__(self, inner):
+        self.inner = inner
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["method"] != "POST":
+            return await self.inner(scope, receive, send)
+        head = {k.decode().lower(): v.decode("latin-1") for k, v in scope["headers"]}
+        ip = head.get("fly-client-ip") or (scope.get("client") or ("?",))[0]
+
+        async def refuse(code, why):
+            body = json.dumps({"ok": False, "error": why}).encode()
+            await send({"type": "http.response.start", "status": code, "headers": [(b"content-type", b"application/json")]})
+            await send({"type": "http.response.body", "body": body})
+
+        if _too_many(ip, scope["path"]):
+            return await refuse(429, "slow down")
+        got, more = b"", True
+        while more:                    # counted as it arrives, so a missing or false length header changes nothing
+            m = await receive()
+            if m["type"] != "http.request":
+                return
+            got += m.get("body", b""); more = m.get("more_body", False)
+            if len(got) > _BODY_MAX:
+                return await refuse(413, "too large")
+        sent = False
+
+        async def again():
+            nonlocal sent
+            if not sent:
+                sent = True
+                return {"type": "http.request", "body": got, "more_body": False}
+            return await receive()
+
+        return await self.inner(scope, again, send)
+
+
+app.add_middleware(_Limits)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],          # GET /live is read by the dashboard; POST /hit checks the key
