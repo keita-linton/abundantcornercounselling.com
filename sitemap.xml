@@ -441,4 +441,76 @@
     <xhtml:link rel="alternate" hreflang="en-CA" href="https://abundantcornercounselling.com/winnipeg-therapy" />
     <xhtml:link rel="alternate" hreflang="x-default" href="https://abundantcornercounselling.com/winnipeg-therapy" />
   </url>
+  <url>
+    <loc>https://abundantcornercounselling.com/app</loc>
+    <lastmod>2026-12-10</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.6</priority>
+    <xhtml:link rel="alternate" hreflang="en-CA" href="https://abundantcornercounselling.com/app" />
+    <xhtml:link rel="alternate" hreflang="fr-CA" href="https://abundantcornercounselling.com/app/fr" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://abundantcornercounselling.com/app" />
+  </url>
+  <url>
+    <loc>https://abundantcornercounselling.com/app/fr</loc>
+    <lastmod>2026-12-10</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.6</priority>
+    <xhtml:link rel="alternate" hreflang="en-CA" href="https://abundantcornercounselling.com/app" />
+    <xhtml:link rel="alternate" hreflang="fr-CA" href="https://abundantcornercounselling.com/app/fr" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://abundantcornercounselling.com/app" />
+  </url>
+  <url>
+    <loc>https://abundantcornercounselling.com/app/privacy</loc>
+    <lastmod>2026-12-10</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.4</priority>
+    <xhtml:link rel="alternate" hreflang="en-CA" href="https://abundantcornercounselling.com/app/privacy" />
+    <xhtml:link rel="alternate" hreflang="fr-CA" href="https://abundantcornercounselling.com/app/confidentialite" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://abundantcornercounselling.com/app/privacy" />
+  </url>
+  <url>
+    <loc>https://abundantcornercounselling.com/app/confidentialite</loc>
+    <lastmod>2026-12-10</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.4</priority>
+    <xhtml:link rel="alternate" hreflang="en-CA" href="https://abundantcornercounselling.com/app/privacy" />
+    <xhtml:link rel="alternate" hreflang="fr-CA" href="https://abundantcornercounselling.com/app/confidentialite" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://abundantcornercounselling.com/app/privacy" />
+  </url>
+  <url>
+    <loc>https://abundantcornercounselling.com/app/terms</loc>
+    <lastmod>2026-12-10</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.4</priority>
+    <xhtml:link rel="alternate" hreflang="en-CA" href="https://abundantcornercounselling.com/app/terms" />
+    <xhtml:link rel="alternate" hreflang="fr-CA" href="https://abundantcornercounselling.com/app/conditions" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://abundantcornercounselling.com/app/terms" />
+  </url>
+  <url>
+    <loc>https://abundantcornercounselling.com/app/conditions</loc>
+    <lastmod>2026-12-10</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.4</priority>
+    <xhtml:link rel="alternate" hreflang="en-CA" href="https://abundantcornercounselling.com/app/terms" />
+    <xhtml:link rel="alternate" hreflang="fr-CA" href="https://abundantcornercounselling.com/app/conditions" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://abundantcornercounselling.com/app/terms" />
+  </url>
+  <url>
+    <loc>https://abundantcornercounselling.com/app/support</loc>
+    <lastmod>2026-12-10</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.4</priority>
+    <xhtml:link rel="alternate" hreflang="en-CA" href="https://abundantcornercounselling.com/app/support" />
+    <xhtml:link rel="alternate" hreflang="fr-CA" href="https://abundantcornercounselling.com/app/soutien" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://abundantcornercounselling.com/app/support" />
+  </url>
+  <url>
+    <loc>https://abundantcornercounselling.com/app/soutien</loc>
+    <lastmod>2026-12-10</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.4</priority>
+    <xhtml:link rel="alternate" hreflang="en-CA" href="https://abundantcornercounselling.com/app/support" />
+    <xhtml:link rel="alternate" hreflang="fr-CA" href="https://abundantcornercounselling.com/app/soutien" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://abundantcornercounselling.com/app/support" />
+  </url>
 </urlset>
