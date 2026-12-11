@@ -23,6 +23,7 @@ Endpoints:
     POST /chat/read      dashboard: mark read {device_id, code, conversation_id}
     POST /chat/presence  dashboard heartbeat: Yeukai is online {device_id, code}
 """
+import ipaddress
 import json
 import os
 import re
@@ -88,7 +89,8 @@ app = FastAPI(
 
 # ---- Limits on what strangers can send (2026-12-04): size per request, and requests per minute per address ----
 _BODY_MAX = 16 * 1024
-_PER_MIN = {"/request-access": 5, "/verify-code": 10, "/subscribe": 10, "/unsubscribe": 10, "/chat/send": 30, "/hit": 90, "/log": 600}
+_PER_MIN = {"/request-access": 5, "/verify-code": 10, "/subscribe": 10, "/unsubscribe": 10, "/chat/send": 30, "/hit": 90, "/log": 600,
+            "/live": 120, "/pending-requests": 30, "/chat/list": 120, "/chat/thread": 120, "/chat/poll": 90, "/chat/status": 90}
 _PER_MIN_OTHER = 240
 _hits: dict = {}                       # (address, path) -> times in the last minute. In memory only; addresses are never saved.
 
@@ -114,7 +116,9 @@ class _Limits:
         self.inner = inner
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or scope["method"] != "POST":
+        if scope["type"] != "http" or scope["method"] not in ("GET", "POST"):
+            return await self.inner(scope, receive, send)
+        if scope["method"] == "GET" and scope["path"] not in _PER_MIN:
             return await self.inner(scope, receive, send)
         head = {k.decode().lower(): v.decode("latin-1") for k, v in scope["headers"]}
         ip = head.get("fly-client-ip") or (scope.get("client") or ("?",))[0]
@@ -126,6 +130,8 @@ class _Limits:
 
         if _too_many(ip, scope["path"]):
             return await refuse(429, "slow down")
+        if scope["method"] == "GET":
+            return await self.inner(scope, receive, send)
         got, more = b"", True
         while more:                    # counted as it arrives, so a missing or false length header changes nothing
             m = await receive()
@@ -297,12 +303,34 @@ def _new_code() -> str:
     return "".join(secrets.choice(string.digits) for _ in range(6))
 
 
+def _same(a, b) -> bool:
+    """Constant-time match of two strings (a key or code guess can't be timed)."""
+    return isinstance(a, str) and isinstance(b, str) and bool(b) and secrets.compare_digest(a.encode(), b.encode())
+
+
+def _check_device(device_id, code) -> bool:
+    """True for an approved (device_id, code) pair. Wrong guesses count toward the same lockout as /verify-code,
+    so a 6-digit code can't be guessed through the read endpoints."""
+    store = _read_codes()
+    dev = store.get("devices", {}).get(device_id)
+    if not dev or dev.get("status") != "approved" or dev.get("locked_until", 0) > time.time():
+        return False
+    if _same(code, dev.get("code")):
+        return True
+    dev["failed_attempts"] = dev.get("failed_attempts", 0) + 1
+    if dev["failed_attempts"] >= MAX_FAILED_ATTEMPTS:
+        dev["locked_until"] = int(time.time()) + LOCKOUT_SECONDS
+        dev["failed_attempts"] = 0
+    _write_codes(store)
+    return False
+
+
 def _master_ok(req: Request) -> bool:
     """True if the request carries the master READ_KEY (query or header)."""
     if not READ_KEY:
         return False
     provided = req.query_params.get("key") or req.headers.get("x-read-key")
-    return provided == READ_KEY
+    return _same(provided, READ_KEY)
 
 
 def _device_authorized(req: Request) -> bool:
@@ -311,8 +339,7 @@ def _device_authorized(req: Request) -> bool:
     code = req.query_params.get("code") or req.headers.get("x-device-code")
     if not device_id or not code:
         return False
-    dev = _read_codes().get("devices", {}).get(device_id)
-    return bool(dev and dev.get("status") == "approved" and dev.get("code") == code)
+    return _check_device(device_id, code)
 
 
 @app.post("/request-access")
@@ -326,6 +353,10 @@ async def request_access(req: Request):
         return {"ok": False, "error": "device_id required"}
     store = _read_codes()
     devices = store.setdefault("devices", {})
+    cutoff = int(time.time()) - 7 * 24 * 3600
+    for stale in [d for d, v in devices.items()
+                  if v.get("status") == "pending" and v.get("created_at", 0) < cutoff]:
+        devices.pop(stale, None)
     dev = devices.get(device_id)
     if dev and dev.get("status") == "approved":
         return {"ok": True, "status": "approved"}
@@ -335,10 +366,11 @@ async def request_access(req: Request):
             # Issue a fresh code so the cron emails the new one.
             dev["code"] = _new_code()
             dev["emailed"] = False
-            dev["failed_attempts"] = 0
-            dev["locked_until"] = 0
+            # A reissued code must not clear a guess lockout.
             _write_codes(store)
         return {"ok": True, "status": "pending"}
+    if sum(1 for v in devices.values() if v.get("status") == "pending") >= 50:
+        return {"ok": False, "error": "too many pending requests"}
     devices[device_id] = {
         "code": _new_code(),
         "name": name,
@@ -369,9 +401,9 @@ async def verify_code(req: Request):
     now = int(time.time())
     if dev.get("locked_until", 0) > now:
         return {"ok": False, "error": "locked", "retry_after": dev["locked_until"] - now}
-    if dev.get("status") == "approved":
-        return {"ok": code == dev.get("code"), "status": "approved"} if code == dev.get("code") else {"ok": False, "error": "wrong code"}
-    if code != dev.get("code"):
+    if dev.get("status") == "approved" and _same(code, dev.get("code")):
+        return {"ok": True, "status": "approved"}
+    if not _same(code, dev.get("code")):          # approved devices count wrong guesses too
         dev["failed_attempts"] = dev.get("failed_attempts", 0) + 1
         attempts_left = MAX_FAILED_ATTEMPTS - dev["failed_attempts"]
         if dev["failed_attempts"] >= MAX_FAILED_ATTEMPTS:
@@ -452,8 +484,7 @@ def _body_device_authorized(body: dict) -> bool:
     code = str(body.get("code") or "")[:20]
     if not device_id or not code:
         return False
-    dev = _read_codes().get("devices", {}).get(device_id)
-    return bool(dev and dev.get("status") == "approved" and dev.get("code") == code)
+    return _check_device(device_id, code)
 
 
 def _pretty_page(page: str) -> str:
@@ -589,38 +620,30 @@ _GEO_CACHE: dict = {}
 _GEO_TIMEOUT = 2.0
 
 
-def _is_private_ip(ip: str) -> bool:
-    ip = (ip or "").strip().lower()
-    if not ip or ip in ("127.0.0.1", "::1"):
-        return True
-    if ip.startswith(("10.", "192.168.", "172.16.", "172.17.", "172.18.",
-                      "172.19.", "172.2", "172.30.", "172.31.", "fe80:",
-                      "fc00:", "fd00:", "::ffff:10.", "::ffff:192.168.")):
-        return True
-    return False
-
-
 def _client_ip(req: Request) -> str:
-    """The visitor's real IP. Fly.io proxies the request and sets
-    X-Forwarded-For to 'client, proxy1, proxy2' — the first entry is the
-    visitor. request.client.host would be Fly's edge IP, which is useless
-    for geolocation, so it is only a last-resort fallback."""
-    xff = req.headers.get("x-forwarded-for") or ""
-    if xff:
-        first = xff.split(",")[0].strip()
-        if first:
-            return first
-    try:
-        return (req.client.host or "") if req.client else ""
-    except Exception:
-        return ""
+    """The visitor's real IP, from Fly's own Fly-Client-IP header (set by
+    Fly's proxy, not the visitor). A forwarded-for chain can be spoofed by
+    the client, so it is never trusted here. Validated as a real IP."""
+    for cand in (req.headers.get("fly-client-ip") or "",
+                 (req.client.host or "") if req.client else ""):
+        cand = cand.strip()
+        try:
+            return str(ipaddress.ip_address(cand))
+        except ValueError:
+            continue
+    return ""
 
 
 def _geo_lookup(ip: str):
     """Return {lat, lon, city, region, country, country_code} for an IP,
     or None. Cached by IP; private/unroutable IPs return None."""
-    if not ip or _is_private_ip(ip):
+    try:
+        parsed = ipaddress.ip_address((ip or "").strip())
+    except ValueError:
         return None
+    if not parsed.is_global:
+        return None
+    ip = str(parsed)
     if ip in _GEO_CACHE:
         return _GEO_CACHE[ip]
     result = None
@@ -650,7 +673,7 @@ def _geo_lookup(ip: str):
 @app.post("/hit")
 async def hit(req: Request):
     body = await req.json()
-    if SITE_KEY and body.get("key") != SITE_KEY:
+    if not _same(body.get("key"), SITE_KEY):
         return {"ok": False, "error": "bad key"}
     ua = str(body.get("ua") or "")[:300]
     page = str(body.get("page") or "/")[:200]
@@ -698,7 +721,7 @@ async def ingest_log(req: Request):
     """Server-log ingestion for crawlers that never run JS (AI bots etc.).
     Body: {ua, path, ts, source}. Same key check as /hit."""
     body = await req.json()
-    if SITE_KEY and body.get("key") != SITE_KEY:
+    if not _same(body.get("key"), SITE_KEY):
         return {"ok": False, "error": "bad key"}
     ua = str(body.get("ua") or "")[:300]
     ai = _ai_match(ua)
@@ -720,13 +743,11 @@ async def ingest_log(req: Request):
 @app.get("/live")
 def live(req: Request):
     # Auth: master read key, OR an approved (device_id, code) pair.
-    # (If no READ_KEY is configured the endpoint stays open, as before.)
-    is_master = False
-    if READ_KEY:
-        provided = req.query_params.get("key") or req.headers.get("x-read-key")
-        is_master = provided == READ_KEY
-        if not is_master and not _device_authorized(req):
-            return {"ok": False, "error": "unauthorized"}
+    # Fail closed: no configured key never means open access.
+    provided = req.query_params.get("key") or req.headers.get("x-read-key")
+    is_master = _same(provided, READ_KEY)
+    if not is_master and not _device_authorized(req):
+        return {"ok": False, "error": "unauthorized"}
     # Which site's data: device/code auth (Yeukai) always sees 'abundant';
     # the master key may ask for a site with ?site= (default 'abundant').
     site = "abundant"
@@ -1122,7 +1143,7 @@ async def chat_send(req: Request):
     {key, visitor_id, text, name?, email?}. Name/email only come from the
     away form, so Yeukai can reply by email later."""
     body = await req.json()
-    if SITE_KEY and body.get("key") != SITE_KEY:
+    if not _same(body.get("key"), SITE_KEY):
         return {"ok": False, "error": "bad key"}
     visitor_id = str(body.get("visitor_id") or "")[:100]
     text = str(body.get("text") or "").strip()[:MAX_CHAT_TEXT]
@@ -1173,7 +1194,7 @@ async def chat_send(req: Request):
 @app.get("/chat/status")
 async def chat_status(req: Request):
     """Is Yeukai online right now? Public; same site key as the beacon."""
-    if SITE_KEY and (req.query_params.get("key") or "") != SITE_KEY:
+    if not _same(req.query_params.get("key") or "", SITE_KEY):
         return {"ok": False, "error": "bad key"}
     return {"ok": True, "online": time.time() - _PRESENCE_TS < _PRESENCE_WINDOW}
 
@@ -1181,7 +1202,7 @@ async def chat_status(req: Request):
 @app.get("/chat/poll")
 async def chat_poll(req: Request):
     """Visitor reads their own thread: messages after `after` (unix ts)."""
-    if SITE_KEY and (req.query_params.get("key") or "") != SITE_KEY:
+    if not _same(req.query_params.get("key") or "", SITE_KEY):
         return {"ok": False, "error": "bad key"}
     visitor_id = (req.query_params.get("visitor_id") or "")[:100]
     try:
@@ -1192,9 +1213,7 @@ async def chat_poll(req: Request):
     msgs = [m for m in (conv or {}).get("messages", []) if m.get("ts", 0) > after]
     return {"ok": True,
             "online": time.time() - _PRESENCE_TS < _PRESENCE_WINDOW,
-            "messages": msgs[-100:],
-            "name": (conv or {}).get("name", ""),
-            "email": (conv or {}).get("email", "")}
+            "messages": msgs[-100:]}
 
 
 @app.get("/chat/list")
