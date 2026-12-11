@@ -59,49 +59,49 @@
     "path": "/edmonton-therapy",
     "title": "Therapy in Edmonton | Online Counselling | Abundant Corner",
     "canonical": "https://abundantcornercounselling.com/edmonton-therapy",
-    "desc": "Online therapy for Edmonton, Alberta — anxiety, trauma, grief and EMDR with Yeukai Tsikira, RP (Qualifying), CCC. Free 15-minute consultation."
+    "desc": "Online therapy for Edmonton, Alberta: anxiety, trauma, grief and EMDR with Yeukai Tsikira, RP (Qualifying), CCC. Free 15-minute consultation."
   },
   "saskatoon": {
     "path": "/saskatoon-therapy",
     "title": "Therapy in Saskatoon | Online Counselling | Abundant Corner",
     "canonical": "https://abundantcornercounselling.com/saskatoon-therapy",
-    "desc": "Online therapy for Saskatoon, Saskatchewan — anxiety, trauma, grief and EMDR with Yeukai Tsikira, RP (Qualifying), CCC. Free 15-minute consultation."
+    "desc": "Online therapy for Saskatoon, Saskatchewan: anxiety, trauma, grief and EMDR with Yeukai Tsikira, RP (Qualifying), CCC. Free 15-minute consultation."
   },
   "prince-albert": {
     "path": "/prince-albert-therapy",
     "title": "Online Therapy in Prince Albert | Abundant Corner",
     "canonical": "https://abundantcornercounselling.com/prince-albert-therapy",
-    "desc": "Online therapy for Prince Albert, Saskatchewan — anxiety, trauma, grief and EMDR with Yeukai Tsikira, RP (Qualifying), CCC. Free 15-minute consultation."
+    "desc": "Online therapy for Prince Albert, Saskatchewan: anxiety, trauma, grief and EMDR with Yeukai Tsikira, RP (Qualifying), CCC. Free 15-minute consultation."
   },
   "toronto": {
     "path": "/toronto-therapy",
     "title": "Therapy in Toronto | Online Counselling | Abundant Corner",
     "canonical": "https://abundantcornercounselling.com/toronto-therapy",
-    "desc": "Online therapy for Toronto, Ontario — anxiety, trauma, grief and EMDR with Yeukai Tsikira, RP (Qualifying), CCC. Free 15-minute consultation."
+    "desc": "Online therapy for Toronto, Ontario: anxiety, trauma, grief and EMDR with Yeukai Tsikira, RP (Qualifying), CCC. Free 15-minute consultation."
   },
   "emdr-edmonton": {
     "path": "/emdr-edmonton",
     "title": "EMDR in Edmonton | Trauma Therapy | Abundant Corner",
     "canonical": "https://abundantcornercounselling.com/emdr-edmonton",
-    "desc": "EMDR therapy for Edmonton, Alberta — virtual trauma and PTSD treatment with Yeukai Tsikira, RP (Qualifying), CCC. Free 15-minute consultation."
+    "desc": "EMDR therapy for Edmonton, Alberta: virtual trauma and PTSD treatment with Yeukai Tsikira, RP (Qualifying), CCC. Free 15-minute consultation."
   },
   "emdr-saskatoon": {
     "path": "/emdr-saskatoon",
     "title": "EMDR in Saskatoon | Trauma Therapy | Abundant Corner",
     "canonical": "https://abundantcornercounselling.com/emdr-saskatoon",
-    "desc": "EMDR therapy for Saskatoon, Saskatchewan — virtual trauma and PTSD treatment with Yeukai Tsikira, RP (Qualifying), CCC. Free 15-minute consultation."
+    "desc": "EMDR therapy for Saskatoon, Saskatchewan: virtual trauma and PTSD treatment with Yeukai Tsikira, RP (Qualifying), CCC. Free 15-minute consultation."
   },
   "emdr-prince-albert": {
     "path": "/emdr-prince-albert",
     "title": "EMDR in Prince Albert | Trauma Therapy | Abundant Corner",
     "canonical": "https://abundantcornercounselling.com/emdr-prince-albert",
-    "desc": "EMDR therapy for Prince Albert, Saskatchewan — virtual trauma and PTSD treatment with Yeukai Tsikira, RP (Qualifying), CCC. Free 15-minute consultation."
+    "desc": "EMDR therapy for Prince Albert, Saskatchewan: virtual trauma and PTSD treatment with Yeukai Tsikira, RP (Qualifying), CCC. Free 15-minute consultation."
   },
   "emdr-toronto": {
     "path": "/emdr-toronto",
     "title": "EMDR in Toronto | Trauma Therapy | Abundant Corner",
     "canonical": "https://abundantcornercounselling.com/emdr-toronto",
-    "desc": "EMDR therapy for Toronto, Ontario — virtual trauma and PTSD treatment with Yeukai Tsikira, RP (Qualifying), CCC. Free 15-minute consultation."
+    "desc": "EMDR therapy for Toronto, Ontario: virtual trauma and PTSD treatment with Yeukai Tsikira, RP (Qualifying), CCC. Free 15-minute consultation."
   },
   "fr": {
     "path": "/fr",
@@ -375,13 +375,13 @@
 
 /* --- Live chat with Yeukai (Dec 2, 2026) ---
    Real two-way chat on the existing collector (FastAPI on Fly).
-   Polling only — no WebSockets. The visitor's id is a random UUID kept
+   Polling only, no WebSockets. The visitor's id is a random UUID kept
    in localStorage; no account, no IP stored server-side.
    - If Yeukai's dashboard is open, she is online: live thread.
    - If not, the panel says she is away and offers a leave-a-message
      form (name + email + message) so she can reply by email later.
    The panel always states she replies within one business day, and it
-   asks only for name/email/message — no health details.
+   asks only for name/email/message, with no health details.
    Injected here so it appears on every page, since every page loads
    this file. REPLACES the earlier message-form widget. */
 (function(){

@@ -1,4 +1,4 @@
-/* Abundant Corner dashboard service worker — Web Push only.
+/* Abundant Corner dashboard service worker: Web Push only.
    Shows a notification when the collector reports a new visitor,
    even when the dashboard tab is closed. Tapping the notification
    opens (or focuses) the dashboard. No caching, no other behaviour. */
