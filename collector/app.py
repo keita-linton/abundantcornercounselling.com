@@ -89,7 +89,7 @@ app = FastAPI(
 
 # ---- Limits on what strangers can send (2026-12-04): size per request, and requests per minute per address ----
 _BODY_MAX = 16 * 1024
-_PER_MIN = {"/request-access": 5, "/verify-code": 10, "/subscribe": 10, "/unsubscribe": 10, "/chat/send": 30, "/hit": 90, "/log": 600,
+_PER_MIN = {"/request-access": 5, "/verify-code": 10, "/subscribe": 10, "/unsubscribe": 10, "/chat/send": 30, "/hit": 45, "/log": 600,
             "/live": 120, "/pending-requests": 30, "/chat/list": 120, "/chat/thread": 120, "/chat/poll": 90, "/chat/status": 90}
 _PER_MIN_OTHER = 240
 _hits: dict = {}                       # (address, path) -> times in the last minute. In memory only; addresses are never saved.
@@ -155,7 +155,16 @@ class _Limits:
 app.add_middleware(_Limits)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],          # GET /live is read by the dashboard; POST /hit checks the key
+    # Only the two sites (beacon, chat widget, Yeukai's dashboard at
+    # abundantcornercounselling.com/dashboard/) may read responses in a
+    # browser. Server-side callers (dashboard sync, email cron) are not
+    # affected by CORS.
+    allow_origins=[
+        "https://abundantcornercounselling.com",
+        "https://www.abundantcornercounselling.com",
+        "https://knorthtechnologies.ca",
+        "https://www.knorthtechnologies.ca",
+    ],
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
@@ -670,6 +679,43 @@ def _geo_lookup(ip: str):
     return result
 
 
+# --- Beacon flood guard (2026-12-11) ---------------------------------------
+# The site key is public by design (it ships in site JS), so anyone can
+# forge beacons. On Dec 11 forged floods arrived at up to 130 events in a
+# minute, alternating two pages, with rotating user-agent versions and
+# rotating addresses, so per-address limits alone did not bound them.
+# A real tab beacons on load, every 30 s, and on becoming visible, so a
+# repeat of the same page inside 10 s carries no new information. Such
+# repeats are acknowledged but not stored, per address and, for visits,
+# across addresses for the identical (site, page, timezone, device)
+# shape. A real visitor caught by the shared shape is counted on their
+# next heartbeat 30 s later; the online window is 75 s, so presence is
+# not lost. Book clicks are exempt from the shared shape so a genuine
+# booking click is never dropped because someone else clicked too.
+_BEACON_SEEN: dict = {}
+_BEACON_DEDUPE_SECONDS = 10.0
+
+
+def _beacon_duplicate(ip: str, site: str, page: str, kind: str,
+                      where: str, device: str) -> bool:
+    now = time.time()
+    if len(_BEACON_SEEN) > 5000:
+        for k in [k for k, v in _BEACON_SEEN.items()
+                  if now - v > _BEACON_DEDUPE_SECONDS]:
+            _BEACON_SEEN.pop(k, None)
+        if len(_BEACON_SEEN) > 5000:
+            _BEACON_SEEN.clear()
+    keys = [("ip", ip, site, page, kind)]
+    if kind != "book":
+        keys.append(("shape", site, page, where, device))
+    if any(now - _BEACON_SEEN.get(k, 0) < _BEACON_DEDUPE_SECONDS
+           for k in keys):
+        return True
+    for k in keys:
+        _BEACON_SEEN[k] = now
+    return False
+
+
 @app.post("/hit")
 async def hit(req: Request):
     body = await req.json()
@@ -702,6 +748,9 @@ async def hit(req: Request):
     }
     if ai:
         ev.update(ai)
+    if _beacon_duplicate(_client_ip(req), ev["site"], page, ev["kind"],
+                         ev["where"], ev["device"]):
+        return {"ok": True, "deduped": True}
     # Real location: geolocate the visitor's IP (city-level coordinates).
     # The IP is never stored — only the resulting city/coords are kept.
     # Falls back to the timezone in `where` when the lookup fails.
@@ -736,6 +785,9 @@ async def ingest_log(req: Request):
     }
     if ai:
         ev.update(ai)
+    if _beacon_duplicate(_client_ip(req), ev["site"], ev["page"],
+                         ev["kind"], ev["where"], ev["device"]):
+        return {"ok": True, "deduped": True}
     _append_event(ev)
     return {"ok": True}
 
